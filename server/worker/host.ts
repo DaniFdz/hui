@@ -213,9 +213,9 @@ export class WorkerHost {
   #nextStep = 0;
   #secretFiles = new SecretFiles();
   #bots: ReturnType<typeof hostBots>;
-  /** Each bot's chat here and whether its gateway says it is a chief, as that gateway last said (`bot.section`): a
-   * chief's prompt carries `hui_chief`, an ordinary bot's none. */
-  #chiefs = new Map<string, boolean>();
+  /** Each bot's chat here and whether its gateway says it is a Captain, as that gateway last said (`bot.section`): a
+   * Captain's prompt carries `hui_captain`, an ordinary bot's none. */
+  #captains = new Map<string, boolean>();
   /** This machine's browser for its sessions, with a profile of its own: no page, cookie or login here is the
    * gateway's, whose browser serves the sessions on that machine. Stopped when the last tab closes, as there. */
   readonly #browser: ManagedBrowser;
@@ -263,8 +263,8 @@ export class WorkerHost {
       section: (botId, conversationId) => this.#botSection(botId, conversationId),
       // Its group's project is the gateway's too: its chat carries that project's context file, as a local chat's does.
       projectDir: (botId) => this.#botProject(botId),
-      // A chief's chat here carries its delegation rule too, as the gateway that owns the roster says.
-      isChief: (botId) => this.#botChief(botId),
+      // A Captain's chat here carries its delegation rule too, as the gateway that owns the roster says.
+      isCaptain: (botId) => this.#botCaptain(botId),
       // The operator's name comes from the Settings the gateway mirrors here, as the gateway reads its own.
       operator: async () => operatorName((await readHuiSettings()).profileName),
       // The operator allowed a bot's request here: its lists are already in its document, which this host enforces;
@@ -702,26 +702,27 @@ export class WorkerHost {
       const reply = await peer.request<{ section?: unknown; name?: unknown; chief?: unknown }>("bot.section", { botId }, BOT_SECTION_TIMEOUT_MS).catch(() => undefined);
       // Its name with it: the soul section asks a bot still called "New Bot" for a real one.
       if (typeof reply?.name === "string") this.#bots.named(botId, reply.name);
-      // Whether it is a chief too, which decides whether its prompt carries `hui_chief`.
-      if (typeof reply?.chief === "boolean") this.#chiefs.set(botId, reply.chief);
+      // Whether it is a Captain too, which decides whether its prompt carries `hui_captain`. The gateway answers under
+      // the field name this protocol has always used, so a worker of another release and its gateway still agree.
+      if (typeof reply?.chief === "boolean") this.#captains.set(botId, reply.chief);
       if (typeof reply?.section === "string") return reply.section;
     }
     return undefined;
   }
 
-  /** Whether a bot is a chief of staff, as the gateway that owns the roster answers: every `bot.section` reply already
-   * carries it, so this asks only while that answer has not arrived yet (the first prompt after this host started, or
-   * a gateway that predates the field, which answers for no chief). */
-  async #botChief(botId: string): Promise<boolean> {
-    const known = this.#chiefs.get(botId);
+  /** Whether a bot is a Captain, as the gateway that owns the roster answers: every `bot.section` reply already carries
+   * it, so this asks only while that answer has not arrived yet (the first prompt after this host started, or a gateway
+   * that predates the field, which answers for no Captain). */
+  async #botCaptain(botId: string): Promise<boolean> {
+    const known = this.#captains.get(botId);
     if (known !== undefined) return known;
     for (const peer of [...this.#peers]) {
       if (peer.closed) continue;
       const reply = await peer.request<{ chief?: unknown }>("bot.section", { botId }, BOT_SECTION_TIMEOUT_MS).catch(() => undefined);
       if (reply === undefined) continue;
-      const chief = reply.chief === true;
-      this.#chiefs.set(botId, chief);
-      return chief;
+      const captain = reply.chief === true;
+      this.#captains.set(botId, captain);
+      return captain;
     }
     return false;
   }

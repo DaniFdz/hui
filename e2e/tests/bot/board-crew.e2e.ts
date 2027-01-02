@@ -14,7 +14,7 @@ const TREE = '[data-testid="bot-crew"] hui-agent-tree';
 type ListedSession = { id: string; title: string; status: string };
 
 test("the crew tray scrolls a wide crew sideways instead of squeezing its root cards", { tags: ["BOT-001"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const chief = await hui.createChief();
+  const chief = await hui.createCaptain();
   await writeFile(join(hui.workspace, "ask-crew.json"), JSON.stringify(question));
   const listed = async () => (await hui.api<{ groups: Array<{ sessions: ListedSession[] }> }>("GET", "/__hui/sessions"))
     .groups.flatMap((group) => group.sessions);

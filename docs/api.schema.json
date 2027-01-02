@@ -3744,7 +3744,7 @@
         "title": {
           "type": "string"
         },
-        "chief": {
+        "captain": {
           "type": "boolean",
           "const": true
         },
@@ -17543,17 +17543,6 @@
         }
       }
     },
-    "StaffChiefInput": {
-      "type": "object",
-      "required": [
-        "group"
-      ],
-      "properties": {
-        "group": {
-          "type": "string"
-        }
-      }
-    },
     "SubagentStatus": {
       "anyOf": [
         {
@@ -21710,9 +21699,6 @@
       "ThemeRef",
       "ThemesResponse"
     ],
-    "staff": [
-      "StaffChiefInput"
-    ],
     "extensions": [
       "ExtensionEnginesInfo",
       "ExtensionPage",
@@ -23834,16 +23820,6 @@
       },
       "response": {
         "$ref": "#/$defs/Settings"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/staff/chiefs",
-      "request": {
-        "$ref": "#/$defs/StaffChiefInput"
-      },
-      "response": {
-        "$ref": "#/$defs/BotResponse"
       }
     },
     {

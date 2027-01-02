@@ -25,7 +25,7 @@ HUI offers three ways to put an agent to work. They sit side by side, each with 
 | **Bots** | Named, persistent agents with routines, triggers, calls and their own OptChat memory | Assisting with the work the operator returns to every day |
 | **Software Factory (Preview)** | An autonomous `SPEC -> PR` execution workspace: lanes that run a YAML pipeline of stages to a pull request and shepherd it | Handing a written specification to a pipeline and watching stages advance on evidence |
 
-- **Factory removes nothing.** Staff, the Chief of Staff, the Dashboard, the Shared status board
+- **Factory removes nothing.** Staff, the Captain, the Dashboard, the Shared status board
   (`server/coordination/`, `src/views/dashboard.ts`) and Autonomous mode keep their behaviour and their
   routes. Factory adds a destination, a store, a route namespace and a set of tools; it rewrites none of them.
 - **A lane is not a session, a bot or a Dashboard decision.** A lane's stage work runs in subagents Factory
@@ -85,8 +85,8 @@ The seams already exist:
 
 A group already carries its own defaults on one record. `SessionGroupConfig` (`server/sessions/sessions.ts`)
 holds `label`, `cwd`, `workspaceMode`, `baseRef`, `worker`, `connectors`, `autonomousMode` and `supervisorMode`;
-`GroupSessionDefaults` (`server/sessions/group-session-defaults.ts`) is what the group lends a session a Chief
-of Staff starts. Factory extends that same record with one optional `factory` object:
+`GroupSessionDefaults` (`server/sessions/group-session-defaults.ts`) is what the group lends a session a Captain
+starts. Factory extends that same record with one optional `factory` object:
 
 ```ts
 type SessionGroupFactoryDefaults = {
@@ -283,7 +283,7 @@ reads another lane's context.
 - **It follows the staff pack's playbooks.** The packed skills live in the staff pack (`staff/skills/`, read by
   the server through `STAFF_PACK_ROOT` in `server/staff/pack.ts`, which `scripts/build.mjs` copies to
   `build/staff/` so an installed archive carries it the way it carries `build/skills/`), and they are offered
-  to a Chief of Staff bot's home, not to an ordinary Durable conversation. `server/factory/leader.ts` reads
+  to a Captain bot's home, not to an ordinary Durable conversation. `server/factory/leader.ts` reads
   `delegate` and `verify` from that pack root into the leader's prompt sections, so the leader
   follows their methods: the pack's `delegate` for a brief with a named scope and evidence, its `verify` for
   proving a claim. They are never added to `bundledSkills` or to a session's skill offer.

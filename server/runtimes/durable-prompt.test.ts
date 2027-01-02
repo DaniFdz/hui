@@ -95,18 +95,18 @@ test("an Autonomous session loads the staff pack's own skills, and a supervised 
   // Off: the pack is not this session's method, so it is not loaded into it.
   prompt.autonomousModeFor = () => undefined;
   const off = await prompt.loader(cwd);
-  assert.ok(!off.getSkills().skills.some((skill) => skill.name === "chief-mode"), "a session that is not Autonomous carries no chief-mode");
+  assert.ok(!off.getSkills().skills.some((skill) => skill.name === "captain-mode"), "a session that is not Autonomous carries no captain-mode");
 
   prompt.autonomousModeFor = () => "autonomous";
   const on = await prompt.render(cwd, tools, conversation);
   assert.match(on, /## Autonomous mode\nAutonomous mode is on for this session\./u);
   assert.match(on, /state the plan in your reply before you implement it/u);
-  assert.match(on, /Follow the bundled `chief-mode` skill in this session/u);
+  assert.match(on, /Follow the bundled `captain-mode` skill in this session/u);
   assert.match(on, /you never create a session with `create_session` for a phase/u);
   assert.doesNotMatch(on, /submit_plan/u, "the plan tool is gone");
   // The pack's skills are what the loader lists, so its playbooks are one read away.
   const loader = await prompt.loader(cwd, [join(new URL("../../staff/skills/", import.meta.url).pathname)]);
-  assert.ok(loader.getSkills().skills.some((skill) => skill.name === "chief-mode"));
+  assert.ok(loader.getSkills().skills.some((skill) => skill.name === "captain-mode"));
 
   assert.match(on, /Execute the plan by delegating bounded steps to subagents/u);
   assert.match(on, /Never mark it ready for review, never merge it, never deploy/u);

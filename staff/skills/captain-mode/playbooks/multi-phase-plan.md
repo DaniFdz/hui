@@ -30,7 +30,7 @@ evidence. Do not implement here.
    branch. A perf lane names the metric, the probe, the baseline measured first, and the number
    that fails.
    Evidence: one line per lane with its capture path.
-8. Name the execution playbook: `chief-mode` with `feature.md` or `bug-fix.md` per pull
+8. Name the execution playbook: `captain-mode` with `feature.md` or `bug-fix.md` per pull
    request, and who opens and merges each one. The operator lands them unless the plan says
    otherwise.
    Evidence: the named playbook and the merge owner.

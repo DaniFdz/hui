@@ -126,12 +126,12 @@ test("a bot's chat record keeps its bot without a registry migration; a blank on
 
 test("a session's creator bot round-trips without a registry migration; a blank one is an ordinary session", async () => {
   await writeRegistry([
-    record("made", { lead: true, createdByBot: "chief-1" }),
+    record("made", { lead: true, createdByBot: "captain-1" }),
     record("plain"),
     record("blank", { createdByBot: "  " } as Partial<SessionRecord>),
   ]);
   const [made, plain, blank] = await readRegistry();
-  assert.equal(made?.createdByBot, "chief-1");
+  assert.equal(made?.createdByBot, "captain-1");
   assert.equal(made?.lead, true, "the lead mark and its creator are separate fields");
   assert.equal(made?.bot, undefined, "a session a bot started is not that bot's own chat");
   assert.equal(plain && "createdByBot" in plain, false, "a record without the field still parses");
@@ -141,7 +141,7 @@ test("a session's creator bot round-trips without a registry migration; a blank 
   // A registry mutation reparses every record, so a field left out of toRecord would be erased here.
   await updateRegistry((sessions) => sessions.map((session) => session.id === "made" ? { ...session, pinned: true } : session));
   const kept = (await readRegistry()).find((session) => session.id === "made");
-  assert.equal(kept?.createdByBot, "chief-1", "a write keeps the creator bot");
+  assert.equal(kept?.createdByBot, "captain-1", "a write keeps the creator bot");
   assert.equal(kept?.pinned, true);
 });
 

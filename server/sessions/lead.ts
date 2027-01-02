@@ -1,4 +1,4 @@
-/** The lead section a session coordinated by a chief carries: it owns one task end to end (a draft pull request when
+/** The lead section a session coordinated by a Captain carries: it owns one task end to end (a draft pull request when
  * the task changes a repository, or the requested deliverable otherwise), runs Autonomous by default, states its plan in
  * its reply as it starts, and gives each phase to a subagent that works in its own workspace. */
 import { readRegistry } from "./sessions.ts";

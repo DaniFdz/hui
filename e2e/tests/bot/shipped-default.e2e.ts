@@ -30,7 +30,7 @@ test("a gateway that has never run lists Steve, the bot maker, whose chat create
   await expect(row).toBeVisible();
   await expect(row.getByText("Bot maker")).toBeVisible();
   // His face twice on the landing board: the roster row and the board card both draw the same sm face. The staff pack
-  // seeds the Chief of Staff as well, and earlier tests leave bots here, so filter by his geometry and colour.
+  // seeds the home Captain as well, and earlier tests leave bots here, so filter by his geometry and colour.
   await expect.poll(async () => (await hui.faces()).filter((face) => face.shape === "hexagon" && face.color === "#2fc49a"))
     .toEqual([
       { size: "sm", shape: "hexagon", ears: "antenna", emoji: "", color: "#2fc49a" },

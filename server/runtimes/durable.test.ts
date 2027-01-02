@@ -468,9 +468,9 @@ test("Autonomous mode makes the session the lead of its task, at the level it ch
   assert.match(autonomousSection(true), /state the plan in your reply before you implement it/u);
   assert.match(autonomousSection(true), /Nobody waits to approve it, so do not stop for an answer/u);
   assert.doesNotMatch(autonomousSection(true), /submit_plan/u);
-  assert.match(autonomousSection(true), /Follow the bundled `chief-mode` skill in this session/u);
-  // A chief reads text and cannot see a widget, so a session it supervises writes the plan in its reply.
-  assert.match(autonomousSection(true, true), /1\. Plan, then go\..*A chief reads text and cannot see a widget/u);
+  assert.match(autonomousSection(true), /Follow the bundled `captain-mode` skill in this session/u);
+  // A Captain reads text and cannot see a widget, so a session it supervises writes the plan in its reply.
+  assert.match(autonomousSection(true, true), /1\. Plan, then go\..*A Captain reads text and cannot see a widget/u);
   assert.match(autonomousSection(true, true), /`technical-writing` skill/u);
   assert.match(autonomousSection(true, true), /`mermaid` diagram or a table stays readable to them/u);
   assert.doesNotMatch(autonomousSection(true, true), /show_widget|visualize/u);
@@ -520,7 +520,7 @@ test("the Autonomous plan takes the form that explains the change, and stays tex
   // A session a chief created carries the PR-lead section, and its chief only reads text.
   prompt.leadFor = async () => "## PR lead\nThis session owns one pull request.";
   const chief = await prompt.render(f.cwd, tools, 1 as ConversationId);
-  assert.match(chief, /A chief reads text and cannot see a widget/u);
+  assert.match(chief, /A Captain reads text and cannot see a widget/u);
   assert.doesNotMatch(chief, /before\/after card with `show_widget`/u);
 });
 

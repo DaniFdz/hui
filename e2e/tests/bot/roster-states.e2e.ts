@@ -3,7 +3,7 @@
  * a failed read shows the error with Retry that loads the roster again, and with only archived bots it says "No active
  * bots" (BOT-003).
  *
- * It empties a gateway of its own (`hui.world("plain")`): a fresh gateway seeds its Chief of Staff once and never again,
+ * It empties a gateway of its own (`hui.world("plain")`): a fresh gateway seeds its home Captain once and never again,
  * so deleting that bot from the gateway the suite shares would leave every later test without the staff pack it assumes.
  */
 import { expect } from "e2e";

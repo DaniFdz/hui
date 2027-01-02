@@ -11,12 +11,12 @@
  * session on Ultra adds OpenClaw's plan, delegate and verify section, and one in
  * Autonomous mode the section that makes it the lead of its own task: its plan
  * takes the form the change needs (a before/after widget, a diagram, a table or
- * prose) for the operator, or prose for a chief, then it drives the task to a
- * draft pull request. A group chief's chat works in its own bot folder rather than
+ * prose) for the operator, or prose for a Captain, then it drives the task to a
+ * draft pull request. A group Captain's chat works in its own bot folder rather than
  * in the project its group names, so that project's context file joins the
  * folder's own on every request (`projectContextFor`); a conversation with no bot
- * or no group carries exactly the files it carried before. A Chief of Staff
- * bot's chat carries its delegation rule on every request (`hui_chief`), because
+ * or no group carries exactly the files it carried before. A Captain's chat
+ * carries its delegation rule on every request (`hui_captain`), because
  * the pack states it in a skill body no mechanism opens.
  */
 import { readFile, realpath } from "node:fs/promises";
@@ -33,7 +33,7 @@ import { HUI_PRESENTATION_PROMPT } from "./hui-presentation.ts";
 import { huiToolDefinitions } from "./hui-tools.ts";
 import type { Contribution, RunPrompt } from "./durable-extensions.ts";
 
-/** The pack's own skills (`staff/skills`): `chief-mode`, its playbooks, `delegate`, `verify`, `review`, `plan`,
+/** The pack's own skills (`staff/skills`): `captain-mode`, its playbooks, `delegate`, `verify`, `review`, `plan`,
  * `decision`, `principles` and `ship`. An Autonomous session loads them from here, so the method it follows is the one
  * the pack ships rather than a copy somebody installed in a bot's folder. */
 const STAFF_SKILLS_DIR = join(STAFF_PACK_ROOT, "skills");
@@ -51,7 +51,7 @@ export type BotSkills = {
 export type ContextFile = { path: string; content: string };
 
 /** What a conversation lends its prompt: a bot's chat lists only the skills the operator left on and adds its own
- * folder's, and a group's chief also carries its project's context file. */
+ * folder's, and a group's Captain also carries its project's context file. */
 export type PromptConversation = {
   bot?: BotSkills;
   /** A bot's own skill folders, loaded after its directory's. */
@@ -59,8 +59,8 @@ export type PromptConversation = {
   ultra?: boolean;
   /** The Autonomous mode the session runs in; absent while it is off. */
   autonomousMode?: Exclude<AutonomousMode, "off">;
-  /** Whether a Chief of Staff supervises the session: its plan is then text, since a chief cannot see a widget. */
-  supervisedByChief?: boolean;
+  /** Whether a Captain supervises the session: its plan is then text, since a Captain cannot see a widget. */
+  supervisedByCaptain?: boolean;
   /** The context file of the conversation's project, appended to the ones its directory carries. */
   projectFile?: ContextFile;
 };
@@ -115,7 +115,7 @@ const HUI_TOOL_CONTRIBUTIONS: Record<string, Contribution> = {
  * `before_agent_start` follow PI's, already tagged, in `extension_sections`. */
 const SECTION_KEYS = [
   "preamble", "tools", "rules", "docs", "addendum", "project_context", "skills", "cwd", "extension_sections",
-  "mcp_servers", "hui_presentation", "hui_tools", "hui_tool_guidelines", "hui_chief", "hui_factory_leader", "hui_goal", "hui_artifacts", "hui_coordination", "hui_extensions", "hui_ultra",
+  "mcp_servers", "hui_presentation", "hui_tools", "hui_tool_guidelines", "hui_captain", "hui_factory_leader", "hui_goal", "hui_artifacts", "hui_coordination", "hui_extensions", "hui_ultra",
   "hui_autonomous",
 ] as const;
 const KNOWN_SECTIONS = new Set<string>(SECTION_KEYS);
@@ -143,14 +143,14 @@ export function huiToolSections(
 }
 
 /**
- * What a Chief of Staff's chat needs on every request, because its pack's routing rule sits in a skill body no
+ * What a Captain's chat needs on every request, because its pack's routing rule sits in a skill body no
  * mechanism opens: a child only for fast iteration, a real task as its own session and PR lead, and no code written in
- * this chat that a worker or a session can write (`staff/skills/chief-mode/SKILL.md` §3 "Choose what runs where").
+ * this chat that a worker or a session can write (`staff/skills/captain-mode/SKILL.md` §3 "Choose what runs where").
  */
-export function chiefSection(): string {
+export function captainSection(): string {
   return [
     "## Delegate by default",
-    "You are a Chief of Staff. This chat leads: quick work goes to a child, every real task to a session of its own, and you write no code a worker or a session can write.",
+    "You are a Captain. This chat leads: quick work goes to a child, every real task to a session of its own, and you write no code a worker or a session can write.",
     "- Fast iteration is a child: a read-only probe, one command, one small independent check, one reply. Spawn it with `sessions_spawn`. Name the one reply it returns before you spawn; if you cannot, it is not a child. A child never owns a branch or a pull request.",
     "- Everything else is a session: anything with more than one step, any change that writes code, a long build, test or e2e run, or anything that owns a branch or a pull request. Write the brief, then create it with `create_session`: it is the lead for one PR and HUI hands it the phase protocol. Never create another session for a phase.",
     "- Read what comes back: the diff, the test output, the rendered screen. Never a summary in place of it.",
@@ -177,28 +177,28 @@ export function ultraSection(delegates: boolean): string {
  * changes a repository, or the requested deliverable when it does not), and stops again only on a blocker or on its
  * report. It states its plan in its reply as it starts: nothing waits for an approval.
  *
- * Its supervisor is the Chief of Staff that started it, or the operator otherwise. The plan takes the form that helps
- * its supervisor judge the change, and only uses a visual when one explains the change better than prose; a chief reads
- * text and cannot see a widget, so such a session writes the plan in its reply (`server/sessions/lead.ts`). The pack's
- * `chief-mode` skill says how to drive the work, and this session runs it in its own checkout with its own subagents:
+ * Its supervisor is the Captain that started it, or the operator otherwise. The plan takes the form that helps
+ * its supervisor judge the change, and only uses a visual when one explains the change better than prose; a Captain
+ * reads text and cannot see a widget, so such a session writes the plan in its reply (`server/sessions/lead.ts`). The
+ * pack's `captain-mode` skill says how to drive the work, and this session runs it in its own checkout with its own subagents:
  * it never creates another session for a phase.
  */
 export function autonomousSection(
   delegates: boolean,
-  supervisedByChief = false,
+  supervisedByCaptain = false,
 ): string {
   const report = "your last reply is your report: the goal and whether it was met, what landed (the pull request and commit, or the artifact/result produced), each check with its result, what remains and the proof gaps";
   const planParts = "the goal, what changes, what stays, the evidence that will prove it, the risks, and where you will stop";
-  const shape = supervisedByChief
-    ? `Write it for the chief who supervises you, following the \`technical-writing\` skill: short declarative sentences, one thought per sentence, no filler, no formatting tells, no wall of text. A chief reads text and cannot see a widget, so the plan is text; a \`mermaid\` diagram or a table stays readable to them. Give ${planParts}.`
+  const shape = supervisedByCaptain
+    ? `Write it for the Captain who supervises you, following the \`technical-writing\` skill: short declarative sentences, one thought per sentence, no filler, no formatting tells, no wall of text. A Captain reads text and cannot see a widget, so the plan is text; a \`mermaid\` diagram or a table stays readable to them. Give ${planParts}.`
     : `Give the plan the form that helps its supervisor judge the change, in prose that follows the \`technical-writing\` skill: short declarative sentences, one thought per sentence, no filler, no formatting tells, no wall of text. A change to a screen, a control or a layout gets a before/after card with \`show_widget\`, following the \`visualize\` skill: the current screen and the planned one, drawn small side by side. A change to how parts fit, flow or move between states gets a \`mermaid\` diagram. A comparison or a set of numbers gets a table or a chart. When none of those explains the change better than words, a short text plan is the right plan: do not force a picture. Whatever the form, the plan gives ${planParts}, and keeps in prose only what the picture cannot show.`;
   const plan = `1. Plan, then go. Investigate enough to plan, then state the plan in your reply before you implement it: the title, the summary and the plan itself. ${shape} Nobody waits to approve it, so do not stop for an answer. Keep a \`status\` markdown artifact of the goal, the plan and what is running now, upserted with \`artifact\` as the work moves, so the operator can follow this session from the Artifacts panel.`;
   const after = "2. Execute the plan you stated, then run the checks or measurements that prove it.";
   return [
     "## Autonomous mode",
     "Autonomous mode is on for this session. You drive the user's task end to end to a verified outcome: a draft pull request when the task changes a repository, or the requested deliverable (a new repo, a benchmark/hillclimb result, an investigation, a setup) when it does not. Decide every technical matter yourself: scope, design, tests, retries, model routes and review findings.",
-    "You report to whoever supervises you: the Chief of Staff that started this session, or otherwise the operator. A message from the operator always comes first. Where another part of this prompt says otherwise (Ultra, a lead's phases, an active goal), these steps win.",
-    "Follow the bundled \`chief-mode\` skill in this session. Its playbooks are already loaded beside it, so read the one your task matches before you start. It leads this session's own workspace with its own subagents; you never create a session with \`create_session\` for a phase.",
+    "You report to whoever supervises you: the Captain that started this session, or otherwise the operator. A message from the operator always comes first. Where another part of this prompt says otherwise (Ultra, a lead's phases, an active goal), these steps win.",
+    "Follow the bundled \`captain-mode\` skill in this session. Its playbooks are already loaded beside it, so read the one your task matches before you start. It leads this session's own workspace with its own subagents; you never create a session with \`create_session\` for a phase.",
     plan,
     ...delegates ? [
       "3. Execute the plan by delegating bounded steps to subagents, one task each, and do not do their work yourself: an `explorer` or `planner` for the investigation, one `worker` per unit of work, a fresh `verifier` for the deciding checks, a `reviewer` when code changed, and a fresh worker for each fix round. While subagents work, end your turn: their results wake you.",
@@ -209,7 +209,7 @@ export function autonomousSection(
     ],
     "5. Verify before you call it done: the deciding checks or measurements have run, and you have compared the result with the plan you stated.",
     "6. Deliver the outcome. When the task changes a repository, open the pull request as a draft and keep it moving until its checks pass and no review comment is open. Never mark it ready for review, never merge it, never deploy: the operator decides both. For non-PR work (starting a repo, hillclimbing a configuration, running an investigation), deliver and verify the requested artifact or report.",
-    `7. Stop twice, and only twice. A blocker only your supervisor can clear, as one question at the end of your reply, never a question card and never the operator directly when a Chief of Staff started this session. And the report, when the task is verified and ready for review: then ${report}.`,
+    `7. Stop twice, and only twice. A blocker only your supervisor can clear, as one question at the end of your reply, never a question card and never the operator directly when a Captain started this session. And the report, when the task is verified and ready for review: then ${report}.`,
   ].join("\n");
 }
 
@@ -232,14 +232,14 @@ export class DurablePrompt {
   botContributions: Readonly<Record<string, Contribution>> = {};
   /** A bot's own skill folders, which only its chat loads; none for every other conversation. The Durable host answers. */
   skillDirsFor: (conversationId: ConversationId) => Promise<readonly string[]> = async () => [];
-  /** The context file of the conversation's project, which a group chief's chat carries beside its own folder's. Read
+  /** The context file of the conversation's project, which a group Captain's chat carries beside its own folder's. Read
    * on every request, never cached: a group whose directory changes reaches the next prompt. The Durable host answers. */
   projectContextFor: (conversationId: ConversationId) => Promise<ContextFile | undefined> = async () => undefined;
   /** Whether the conversation's session is on Ultra. The Durable host answers. */
   ultraFor: (conversationId: ConversationId) => boolean = () => false;
   /** The Autonomous mode the conversation's session runs in, or undefined while it is off. The Durable host answers. */
   autonomousModeFor: (conversationId: ConversationId) => Exclude<AutonomousMode, "off"> | undefined = () => undefined;
-  /** The `## Coordination` section of a chief's chat or an Autonomous session: what its group is doing, what still
+  /** The `## Coordination` section of a Captain's chat or an Autonomous session: what its group is doing, what still
    * needs the operator, and which revisions are in flight. Read on every request, never cached, so a compacted
    * conversation still knows what its group is doing. The Durable host answers. */
   coordinationFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
@@ -251,12 +251,12 @@ export class DurablePrompt {
   artifactsFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** The enabled MCP connectors section for this conversation. The Durable host answers. */
   mcpServersFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
-  /** The PR-lead section of a session a chief created, if it is one. The Durable host answers. */
+  /** The PR-lead section of a session a Captain created, if it is one. The Durable host answers. */
   leadFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** The Lane Leader section of a session that leads a Software Factory lane. The Durable host answers. */
   factoryLeaderFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
-  /** Whether the conversation is a Chief of Staff bot's chat, which carries `chiefSection`. The Durable host answers. */
-  chiefFor: (conversationId: ConversationId) => Promise<boolean> = async () => false;
+  /** Whether the conversation is a Captain bot's chat, which carries `captainSection`. The Durable host answers. */
+  captainFor: (conversationId: ConversationId) => Promise<boolean> = async () => false;
   /** Gateway extensions' static prompt text for every Durable conversation, capped when they load. */
   gatewayPrompt: () => Promise<string | undefined> = async () => undefined;
   readonly extension;
@@ -363,7 +363,7 @@ export class DurablePrompt {
         ...huiToolSections(selectedTools, contributions, (await this.#readSettings()).models.routes), ...(own ? { skills: own } : {}),
         ...(conversation.ultra ? { hui_ultra: ultraSection(selectedTools.includes("sessions_spawn")) } : {}),
         ...(conversation.autonomousMode
-          ? { hui_autonomous: autonomousSection(selectedTools.includes("sessions_spawn"), conversation.supervisedByChief === true) }
+          ? { hui_autonomous: autonomousSection(selectedTools.includes("sessions_spawn"), conversation.supervisedByCaptain === true) }
           : {}),
       },
       cwd,
@@ -382,7 +382,7 @@ export class DurablePrompt {
     const ultra = conversationId !== undefined && this.ultraFor(conversationId);
     const autonomousMode = conversationId === undefined ? undefined : this.autonomousModeFor(conversationId);
     const lead = conversationId === undefined ? undefined : await this.leadFor(conversationId);
-    const chief = conversationId === undefined ? false : await this.chiefFor(conversationId);
+    const captain = conversationId === undefined ? false : await this.captainFor(conversationId);
     const factoryLeader = conversationId === undefined ? undefined : await this.factoryLeaderFor(conversationId);
     const projectFile = conversationId === undefined ? undefined : await this.projectContextFor(conversationId);
     const base = await this.options(cwd, selectedTools, extras?.contributions, {
@@ -390,7 +390,7 @@ export class DurablePrompt {
       skillDirs: autonomousMode ? [...skillDirs, STAFF_SKILLS_DIR] : skillDirs,
       ultra,
       ...(autonomousMode ? { autonomousMode } : {}),
-      supervisedByChief: lead !== undefined,
+      supervisedByCaptain: lead !== undefined,
       ...(projectFile ? { projectFile } : {}),
     });
     const goal = conversationId === undefined ? undefined : await this.goalFor(conversationId);
@@ -402,7 +402,7 @@ export class DurablePrompt {
     const coordination = conversationId === undefined ? undefined : await this.coordinationFor(conversationId);
     if (coordination) base.sections = { ...base.sections, hui_coordination: coordination };
     if (lead) base.sections = { ...base.sections, hui_lead: lead };
-    if (chief) base.sections = { ...base.sections, hui_chief: chiefSection() };
+    if (captain) base.sections = { ...base.sections, hui_captain: captainSection() };
     if (factoryLeader) base.sections = { ...base.sections, hui_factory_leader: factoryLeader };
     const gateway = await this.gatewayPrompt();
     if (gateway) base.sections = { ...base.sections, hui_extensions: gateway };

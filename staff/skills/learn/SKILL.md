@@ -50,7 +50,7 @@ lesson that no longer applies.
 
 ## Never
 
-- Never edit a pack skill (`chief-mode`, `delegate`, `verify`, `plan`, the playbooks): an
+- Never edit a pack skill (`captain-mode`, `delegate`, `verify`, `plan`, the playbooks): an
   edited pack file stops taking pack updates. Lessons go in `lessons`.
 - Never put operator profile facts here: those belong in USER.md. Never put task state here:
   that belongs in `work/`.

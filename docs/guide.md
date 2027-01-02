@@ -802,13 +802,13 @@ carries the same two modes as a small switch beside the group and checkout picks
 instead, and its model chip draws no Autonomy group, so the mode it will start on is on
 screen before you open the chip and one tap changes it. Autonomous
 makes the session drive its task to a draft pull request at whatever Effort you
-picked, and it follows the staff pack's own `chief-mode` skill in its own checkout.
+picked, and it follows the staff pack's own `captain-mode` skill in its own checkout.
 It investigates, states its plan in its own reply and carries on: nothing waits for
 your approval, and there is no plan card to answer. The plan takes the form that
 explains the change: a before/after card for
 a screen or control change, a diagram for an architecture or flow change, a table or
 chart for numbers, and a short text plan when nothing visual helps; a session its
-chief started writes it in its reply, because the chief reads
+Captain started writes it in its reply, because a Captain reads
 text.
 It
 gives every step to a subagent, one task each, and the subagents work in the
@@ -821,10 +821,10 @@ Pull requests stay drafts. The session never marks one ready for review, merges 
 or deploys it. You decide when it leaves draft.
 
 Who it reports to depends on who started it. A session you start reports in its
-own chat, and HUI notifies you when its run ends. A session a Chief of Staff starts
-runs Autonomous by default and reports to that chief, which brings you only the
+own chat, and HUI notifies you when its run ends. A session a Captain starts
+runs Autonomous by default and reports to that Captain, which brings you only the
 decisions it cannot take. Your own messages always come first in either case.
-Switch to Off while the session is idle to take it over: the chief HUI chose for it
+Switch to Off while the session is idle to take it over: the Captain HUI chose for it
 stops watching it, unless the gateway restarted since. HUI's supervisor keeps a
 stalled session moving inside the gateway: it continues one that stopped, answers a
 question that is the session's own, and leaves your decisions on the dashboard.
@@ -1017,12 +1017,14 @@ the chat and its memory, and **Rewind to here** on one of your messages keeps th
 bot and its memory to what comes before that message: the abandoned branch is
 forgotten by the memory, though it stays stored.
 
-### The staff pack and the Chief of Staff
+### The staff pack and the Captain
 
-A fresh gateway seeds one **Chief of Staff** bot from HUI's **staff pack**. It
-starts idle: it has a SOUL.md and its skills, and it says nothing until you
-message it. Its home folder holds the pack's skills under `skills/`, and the
-bot panel's **Tools & skills** tab lists them as *Its own skills*: `chief-mode`
+A fresh gateway seeds one **Captain** bot from HUI's **staff pack**, and one
+Captain for every custom session group that names a project directory; they are
+the bots Chief of Staff bots used to be, and every one of those was archived when
+the Captain pack arrived. A Captain starts idle: it has a SOUL.md and its
+skills, and it says nothing until you message it. Its home folder holds the pack's skills under `skills/`, and the
+bot panel's **Tools & skills** tab lists them as *Its own skills*: `captain-mode`
 with its playbooks, plus `lead`, `delegate`, `plan`, `investigate`, `review`,
 `machines`, `status`, `decision`, `learn`, `lessons`,
 `verify`, `ship`, `resume`, `improve`, `arena`, `swarm`,
@@ -1031,27 +1033,27 @@ with its playbooks, plus `lead`, `delegate`, `plan`, `investigate`, `review`,
 
 The same seed adds five **Subagent routes** on Settings → Models: `planner`,
 `explorer`, `worker`, `reviewer` and `verifier`. Each inherits the caller's
-model until you give it one, so they follow your primary model. The chief uses a
+model until you give it one, so they follow your primary model. The Captain uses a
 route only for a fast child: a read-only probe, one command, one check, one
-reply. A writing task gets a new session with its own worktree and branch. Before the first delegation the chief calls `worker_stats` and states the
+reply. A writing task gets a new session with its own worktree and branch. Before the first delegation the Captain calls `worker_stats` and states the
 machine plan: which machines are in play, their load and running sessions, and
 where each piece runs. A session follows its group's New session defaults; when
-the group names no machine, the chief picks one from these stats. `machines` says to spread independent sessions, keep
+the group names no machine, the Captain picks one from these stats. `machines` says to spread independent sessions, keep
 headroom on every machine and never fill one; `local` is the main machine.
 
-The chief uses a subagent only for **fast iteration**: a read-only probe, one
+The Captain uses a subagent only for **fast iteration**: a read-only probe, one
 command, one small check, one reply. A child never owns a branch or a pull
 request.
 
-Everything else is a **new session**. The chief writes the brief and creates it
+Everything else is a **new session**. The Captain writes the brief and creates it
 with `create_session`; the session follows its group's New session defaults for
-directory, machine, Git environment and base ref, and the chief fills in a worker
-or worktree only where the group names none. You can open it in the sidebar. The session owns the work; the chief keeps the ledger row and reads the
+directory, machine, Git environment and base ref, and the Captain fills in a worker
+or worktree only where the group names none. You can open it in the sidebar. The session owns the work; the Captain keeps the ledger row and reads the
 evidence it reports, not its transcript. It is done when its pull request is
 merged and, where the change applies, deployed and validated in production.
-You archive the session then; the chief settles the ledger row and never
+You archive the session then; the Captain settles the ledger row and never
 archives it for you. A **lead** is opt-in inside such a session, or when you
-ask for one, not the chief's default.
+ask for one, not the Captain's default.
 
 The session is the **lead** for one PR. HUI adds the PR-lead phase protocol: it runs the phases
 end to end, an `explorer` for investigation, a `worker` in a worktree, a fresh `verifier`, then a
@@ -1068,7 +1070,7 @@ route inherits the lead's model.
 | Verification | `verifier` | An independent model |
 | Review | `reviewer` | A different model family from the implementer |
 
-The chief asks you almost never: implementation, scope, test choice, design, retries and model
+The Captain asks you almost never: implementation, scope, test choice, design, retries and model
 routes are decided with a reversible default and recorded. Only an irreversible action, missing
 access, an explicit owner-only approval or a material preference evidence cannot settle uses the
 `decision` skill: one line, a compact table or diagram, a recommendation and one question.
@@ -1077,41 +1079,41 @@ A status answer uses the `status` skill: one table row per session
 (`[title](/sessions/<id>?open=app)`, PR link, status and blockers), then one
 question only if it waits on you. A session HUI's supervisor continued uses the same shape.
 
-Each session the chief creates is **watched** by default, which is what lets the
-chief read it with `sessions_history` and continue it with `sessions_send`. HUI
+Each session the Captain creates is **watched** by default, which is what lets the
+Captain read it with `sessions_history` and continue it with `sessions_send`. HUI
 continues the session itself while it is **Autonomous**: a run it lost is resumed
 mechanically, a technical question is answered by HUI, and a stop that is really
 the operator's becomes one card on **/dashboard**. Nothing is written into the
-chief's chat, so a stop never costs a bot turn; the chief's watch is how it reads
+Captain's chat, so a stop never costs a bot turn; the Captain's watch is how it reads
 the session when you ask about it. A generic continue is never sent.
 
-After a task that failed, drifted, or needed a step the pack did not know, the chief adds one evidence-backed entry to its own **`lessons`** skill. It never edits the pack's skills: an edited pack file stops taking pack updates. The `lessons` skill is the bot's, and `hui doctor` reports it.
+After a task that failed, drifted, or needed a step the pack did not know, the Captain adds one evidence-backed entry to its own **`lessons`** skill. It never edits the pack's skills: an edited pack file stops taking pack updates. The `lessons` skill is the bot's, and `hui doctor` reports it.
 
-A chief that spawns a child for every task has the wrong model for the role: give it a strong model and high thinking. Routes without a model inherit whatever the chief uses, so set route models explicitly if fast children should be cheaper.
+A Captain that spawns a child for every task has the wrong model for the role: give it a strong model and high thinking. Routes without a model inherit whatever the Captain uses, so set route models explicitly if fast children should be cheaper.
 
-The chief's chat uses OptChat. Its compactor model defaults to Settings' utility
-model; for a chief that lives for months, set a stronger one in the bot's
+The Captain's chat uses OptChat. Its compactor model defaults to Settings' utility
+model; for a Captain that lives for months, set a stronger one in the bot's
 Settings → Memory. The ledger in `work/` and MEMORY.md are the durable record;
 the chat is not.
 
-The pack is versioned, and it reaches every chief: the seeded one and each group's.
+The pack is versioned, and it reaches every Captain: the home one and each group's.
 On a later start HUI replaces a skill file nobody edited and a SOUL.md it can
 prove you did not change, keeps a skill with any edited file or an edited soul
 whole, and adds only routes whose names are missing; USER.md, MEMORY.md and
-BOOTSTRAP.md are the bot's and yours, and no upgrade writes them. A chief that
+BOOTSTRAP.md are the bot's and yours, and no upgrade writes them. A Captain that
 got the pack before HUI recorded each bot is adopted the first time: a file that
 already matches the pack byte for byte is recorded as pack text, a skill it lacks
 is installed, and a skill or SOUL.md that differs is kept and reported, because
 HUI cannot tell your edit from older pack text there. `hui doctor` reports, per
-chief, a skill or SOUL.md that can take the shipped text, one you edited, one
+Captain, a skill or SOUL.md that can take the shipped text, one you edited, one
 with no install record, and a skill the pack no longer ships (which you can
 delete); `hui doctor --fix` installs the untouched updates and leaves everything
 else alone.
 
-A **custom session group** is a project here: the sidebar's **New group** asks for its name, machine, project directory, **Branch** or **New worktree** and base branch, and can create its chief in the same step. Its ⋯ menu also offers **Create Chief of Staff**: one bot named *Chief of Staff · <group>* whose chat works in its own folder, on the machine the group runs on, with its own OptChat memory and its own copy of the pack's skills. The group's directory is where the sessions it creates run, not where the chief's own chat works, and the chief's prompt carries that project's `AGENTS.md` (or the first of `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD` it holds) beside its own folder's. What it starts belongs to the project too: a `create_session` or a `sessions_spawn` lands in the group's directory and on the group's machine. A group with no directory refuses instead of working in the chief's folder: *This group has no project directory. Set it in the group's New session defaults.* Asking again opens that same chief. The seeded default chief stays for work that belongs to no group. A chief created before its chat moved into its own folder is reported by `hui doctor`, which moves it there with `--fix` while the gateway is stopped; the sessions it starts still run in its group's project.
+A **custom session group** is a project here: the sidebar's **New group** asks for its name, machine, project directory, **Branch** or **New worktree** and base branch, and the gateway creates the group's Captain with it. There is nothing to tick: one bot named *Captain · <group>* whose chat works in its own folder, on the machine the group runs on, with its own OptChat memory and its own copy of the pack's skills. The group's directory is where the sessions it creates run, not where the Captain's own chat works, and the Captain's prompt carries that project's `AGENTS.md` (or the first of `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD` it holds) beside its own folder's. What it starts belongs to the project too: a `create_session` or a `sessions_spawn` lands in the group's directory and on the group's machine. A group with no directory gets no Captain, and refuses the work instead of placing it in the Captain's folder: *This group has no project directory. Set it in the group's New session defaults.* A group that names its directory later gets its Captain then, and the gateway's next start creates one for every group still without. The home Captain stays for work that belongs to no group. A Captain created before its chat moved into its own folder is reported by `hui doctor`, which moves it there with `--fix` while the gateway is stopped; the sessions it starts still run in its group's project.
 
-Deleting the Chief of Staff is how you opt out: HUI records the seed in
-`staff.json` and does not create another. To get it back, stop the gateway,
+Deleting or archiving a Captain is how you opt out of that one: HUI records the
+seed in `staff.json` and does not create another. To get it back, stop the gateway,
 delete `staff.json` from HUI's configuration directory, and start it again.
 
 ### Soul and the first conversation
@@ -2243,17 +2245,17 @@ of time leaves it unmarked, so run the command again. A bot on a worker keeps it
 home there, and doctor cannot read a worker's files offline: it lists the bot until
 you run the same command once the worker is connected.
 
-### Chief of Staff folders
+### Captain folders
 
-A group's Chief of Staff used to work in its group's project directory. It now works
+A group's Chief of Staff used to work in its group's project directory. A Captain now works
 in its own bot folder (`bots/<bot id>`), and the group's directory is where the
-sessions it starts run. `hui doctor` lists each chief whose chat still works
+sessions it starts run. `hui doctor` lists each Captain whose chat still works
 elsewhere, naming both directories; `--fix` moves the chat's conversation, its session
 record and its bot record there, as Settings → Workspace does, and copies both
 registries to `$XDG_CONFIG_HOME/hui/backups/` before its first change. The bot's
-home, the pack, the group and its project stay as they are. A chief with an
+home, the pack, the group and its project stay as they are. A Captain with an
 interrupted run waits until you start the gateway and let that run finish or stop
-it; a chief whose chat lives on a worker is left to that machine, because doctor
+it; a Captain whose chat lives on a worker is left to that machine, because doctor
 does not read a worker's home offline.
 
 ### OptChat documents

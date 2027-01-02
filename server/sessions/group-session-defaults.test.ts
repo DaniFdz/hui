@@ -1,6 +1,6 @@
 /**
- * What a group lends a chief's new session: its stored directory, machine, Git mode, base ref and Autonomous mode beat
- * the chief's arguments and the caller's context, and an argument fills in what the group leaves unset. A chief's own
+ * What a group lends a Captain's new session: its stored directory, machine, Git mode, base ref and Autonomous mode beat
+ * the Captain's arguments and the caller's context, and an argument fills in what the group leaves unset. A Captain's own
  * folder is never one of those places, so a grouped call with no directory refuses.
  */
 import assert from "node:assert/strict";
@@ -8,10 +8,10 @@ import { test } from "vitest";
 import { GROUP_PROJECT_MISSING, groupNamed, groupSessionDefaults } from "./group-session-defaults.ts";
 
 const caller = { cwd: "/caller/checkout", worker: "caller-worker" };
-/** A group chief's own folder, which no session may land in: `/home/op/.config/hui/bots/<id>`. */
-const chief = { cwd: "/home/op/.config/hui/bots/payments" };
+/** A group Captain's own folder, which no session may land in: `/home/op/.config/hui/bots/<id>`. */
+const captain = { cwd: "/home/op/.config/hui/bots/payments" };
 
-test("a group's stored defaults beat the chief's choices and the caller's context", () => {
+test("a group's stored defaults beat the Captain's choices and the caller's context", () => {
   assert.deepEqual(groupSessionDefaults({
     group: { cwd: "/project/checkout", workspaceMode: "worktree", baseRef: "release/1.0", worker: "devbox" },
     caller,
@@ -24,7 +24,7 @@ test("a group's stored defaults beat the chief's choices and the caller's contex
   }), { cwd: "/project/checkout", worker: "devbox", worktree: true, baseRef: "release/1.0" });
 });
 
-test("a group's Branch environment wins over a chief asking for a worktree", () => {
+test("a group's Branch environment wins over a Captain asking for a worktree", () => {
   assert.deepEqual(groupSessionDefaults({
     group: { cwd: "/project/checkout", workspaceMode: "branch" },
     caller,
@@ -32,7 +32,7 @@ test("a group's Branch environment wins over a chief asking for a worktree", () 
   }), { cwd: "/project/checkout", worker: "caller-worker", worktree: false });
 });
 
-test("a chief fills in every field the group leaves unset", () => {
+test("a Captain fills in every field the group leaves unset", () => {
   assert.deepEqual(groupSessionDefaults({
     group: {},
     caller,
@@ -61,16 +61,16 @@ test("without a group the caller's context stays the fallback", () => {
   });
 });
 
-test("a group without a directory never places its session in the chief's own folder", () => {
-  assert.throws(() => groupSessionDefaults({ group: {}, caller: chief }), { message: GROUP_PROJECT_MISSING });
-  assert.throws(() => groupSessionDefaults({ group: { worker: "devbox" }, caller: chief }), { message: GROUP_PROJECT_MISSING });
+test("a group without a directory never places its session in the Captain's own folder", () => {
+  assert.throws(() => groupSessionDefaults({ group: {}, caller: captain }), { message: GROUP_PROJECT_MISSING });
+  assert.throws(() => groupSessionDefaults({ group: { worker: "devbox" }, caller: captain }), { message: GROUP_PROJECT_MISSING });
   assert.equal(GROUP_PROJECT_MISSING, "This group has no project directory. Set it in the group's New session defaults.");
 });
 
-test("a directory the chief names still wins over its own folder", () => {
+test("a directory the Captain names still wins over its own folder", () => {
   assert.deepEqual(groupSessionDefaults({
     group: {},
-    caller: chief,
+    caller: captain,
     requested: { cwd: "/another/checkout" },
   }), { cwd: "/another/checkout", worktree: false });
 });
@@ -92,7 +92,7 @@ test("a group's Autonomous default is lent to its sessions, and a group that sta
   }, "a group that states no mode leaves the session on its own");
 });
 
-test("a chief's call names a stored group, and a label no group carries is left to the call", () => {
+test("a Captain's call names a stored group, and a label no group carries is left to the call", () => {
   const groups = [{ label: "Payments", cwd: "/project/payments" }, { label: "Research  Lab" }];
   assert.deepEqual(groupNamed("Payments", groups), { label: "Payments", cwd: "/project/payments" });
   assert.deepEqual(groupNamed("Research  Lab", groups), { label: "Research  Lab" }, "a label is matched as the registry keeps it");

@@ -1,6 +1,6 @@
 /**
- * `hui doctor`'s staff pack check: every chief is reported on its own, a missing or changed skill is an issue `--fix`
- * installs, a skill somebody edited is reported and left alone, a chief HUI never recorded is adopted rather than
+ * `hui doctor`'s staff pack check: every Captain is reported on its own, a missing or changed skill is an issue `--fix`
+ * installs, a skill somebody edited is reported and left alone, a Captain HUI never recorded is adopted rather than
  * overwritten, and a SOUL.md it installed untouched takes newer pack text while an edited, removed or unrecorded one is
  * reported and kept. The check only reads, so a report is safe while the gateway runs.
  */
@@ -26,11 +26,11 @@ const pack = await readStaffPack();
 const shipped = (name: string) => pack.skills.find((skill) => skill.name === name)!;
 const own = (name: string) => ({ name: shipped(name).name, text: shipped(name).text, files: shipped(name).files.map((file) => ({ ...file })) });
 
-/** One chief holding the shipped skills named, recorded or not, in a home of its own: its skills and its real SOUL.md,
- * and the hashes HUI recorded for them. `soul` is the text it holds now (the shipped one by default, `null` for a chief
+/** One Captain holding the shipped skills named, recorded or not, in a home of its own: its skills and its real SOUL.md,
+ * and the hashes HUI recorded for them. `soul` is the text it holds now (the shipped one by default, `null` for a Captain
  * with no SOUL.md at all) and `installedSoul` the one HUI installed when it recorded the bot, so a test can tell an edit
  * from an older pack's text. */
-async function fixture(chiefs: { id: string; name: string; skills: string[]; recorded: boolean; title?: string; chief?: true; edited?: { skill: string; text: string }; soul?: string | null; installedSoul?: string }[]) {
+async function fixture(chiefs: { id: string; name: string; skills: string[]; recorded: boolean; title?: string; captain?: true; edited?: { skill: string; text: string }; soul?: string | null; installedSoul?: string }[]) {
   const dir = await mkdtemp(join(root, "case-"));
   const botsFile = join(dir, "bots.json");
   const stateFile = join(dir, "staff.json");
@@ -52,12 +52,12 @@ async function fixture(chiefs: { id: string; name: string; skills: string[]; rec
     for (const skill of held) for (const file of packFilePaths([shipped(skill.name)])) hashes[file.path] = hashText(file.text);
     bots[chief.id] = { packVersion: pack.version, installedAt: "2026-11-06T10:00:00.000Z", files: hashes, soul: soulHash(chief.installedSoul ?? soulFile ?? pack.soul) };
   }
-  await writeFile(botsFile, JSON.stringify({ version: 1, bots: chiefs.map((chief) => ({ id: chief.id, name: chief.name, title: chief.title ?? `Chief of Staff · ${chief.name}`, ...(chief.chief ? { chief: true } : {}), group: chief.name, cwd: join(botsDir, chief.id), createdAt: "", updatedAt: "" })) }));
-  await writeFile(stateFile, JSON.stringify({ version: 2, seededAt: "2026-11-06T10:00:00.000Z", botId: "seeded-chief", bots }));
+  await writeFile(botsFile, JSON.stringify({ version: 1, bots: chiefs.map((chief) => ({ id: chief.id, name: chief.name, title: chief.title ?? `Captain · ${chief.name}`, ...(chief.captain ? { captain: true } : {}), group: chief.name, cwd: join(botsDir, chief.id), createdAt: "", updatedAt: "" })) }));
+  await writeFile(stateFile, JSON.stringify({ version: 3, seededAt: "2026-11-06T10:00:00.000Z", botId: "seeded-captain", captains: {}, bots }));
   return { check: createStaffCheck({ stateFile, botsFile, botsDir }), skills, files, botsDir, stateFile };
 }
 
-test("a chief missing a shipped skill is an issue that --fix installs, and a second run has nothing left to do", async () => {
+test("a Captain missing a shipped skill is an issue that --fix installs, and a second run has nothing left to do", async () => {
   const ids = pack.skills.map((skill) => skill.name).filter((name) => name !== "status");
   const { check, skills } = await fixture([{ id: "chief-1", name: "Research Bot", skills: ids, recorded: true }]);
 
@@ -74,10 +74,10 @@ test("a chief missing a shipped skill is an issue that --fix installs, and a sec
   const after = await check.inspect();
   assert.equal(after.status, "ok");
   assert.deepEqual(after.items, []);
-  assert.equal(after.summary, "Every chief's skills and SOUL.md match the shipped pack");
+  assert.equal(after.summary, "Every Captain's skills and SOUL.md match the shipped pack");
 });
 
-test("a chief that holds a changed skill is reported and never overwritten", async () => {
+test("a Captain that holds a changed skill is reported and never overwritten", async () => {
   const ids = pack.skills.map((skill) => skill.name);
   const mine = "---\nname: lessons\n---\nNever trust a summary instead of the diff.\n";
   const { check, skills } = await fixture([
@@ -92,37 +92,37 @@ test("a chief that holds a changed skill is reported and never overwritten", asy
 
   const fixed = await check.fix!();
   assert.deepEqual(fixed.items.map((item) => [item.id, item.status]), [["update:chief-2:status", "fixed"], ["kept:chief-1:lessons", "blocked"]]);
-  assert.equal((await skills.read("chief-1")).find((skill) => skill.name === "lessons")?.text, mine, "the chief keeps its own wording");
+  assert.equal((await skills.read("chief-1")).find((skill) => skill.name === "lessons")?.text, mine, "the Captain keeps its own wording");
 });
 
-test("a chief HUI never recorded is adopted: what matches the pack is recorded, what differs is reported", async () => {
+test("a Captain HUI never recorded is adopted: what matches the pack is recorded, what differs is reported", async () => {
   const ids = pack.skills.map((skill) => skill.name).filter((name) => name !== "status" && name !== "machines");
-  const mine = "---\nname: chief-mode\n---\nRoute it my way.\n";
+  const mine = "---\nname: captain-mode\n---\nRoute it my way.\n";
   const { check, skills } = await fixture([
-    { id: "chief-1", name: "Research Bot", skills: ids.filter((name) => name !== "chief-mode"), recorded: false, edited: { skill: "chief-mode", text: mine } },
+    { id: "chief-1", name: "Research Bot", skills: ids.filter((name) => name !== "captain-mode"), recorded: false, edited: { skill: "captain-mode", text: mine } },
   ]);
 
   const report = await check.inspect();
   assert.equal(report.items.some((item) => item.status === "issue"), true, "the skills it lacks are installable");
-  assert.deepEqual(report.items.filter((item) => item.status === "blocked").map((item) => item.id), ["kept:chief-1:chief-mode"]);
-  assert.match(report.notes.join(" "), /Research Bot got the pack before HUI recorded each chief/u);
+  assert.deepEqual(report.items.filter((item) => item.status === "blocked").map((item) => item.id), ["kept:chief-1:captain-mode"]);
+  assert.match(report.notes.join(" "), /Research Bot got the pack before HUI recorded each Captain/u);
 
   const fixed = await check.fix!();
   assert.equal(fixed.items.some((item) => item.status === "failed"), false);
-  assert.equal((await skills.read("chief-1")).find((skill) => skill.name === "chief-mode")?.text, mine, "an adoption never overwrites");
+  assert.equal((await skills.read("chief-1")).find((skill) => skill.name === "captain-mode")?.text, mine, "an adoption never overwrites");
   assert.equal((await skills.read("chief-1")).some((skill) => skill.name === "machines"), true, "a missing skill is installed");
 
   const after = await check.fix!();
-  assert.deepEqual(after.items, [{ id: "kept:chief-1:chief-mode", label: "Research Bot: skills/chief-mode", status: "blocked", detail: "differs from the shipped text, and HUI has no record of installing it here: delete its folder to take the shipped text, or keep your version" }], "a repeat run adds nothing");
+  assert.deepEqual(after.items, [{ id: "kept:chief-1:captain-mode", label: "Research Bot: skills/captain-mode", status: "blocked", detail: "differs from the shipped text, and HUI has no record of installing it here: delete its folder to take the shipped text, or keep your version" }], "a repeat run adds nothing");
 });
 
-test("a chief renamed away from its title is still the pack's, because its record says it is one", async () => {
+test("a Captain renamed away from its title is still the pack's, because its record says it is one", async () => {
   const ids = pack.skills.map((skill) => skill.name);
-  const { check } = await fixture([{ id: "chief-1", name: "Releases", title: "Release helper", chief: true, skills: ids.slice(0, 1), recorded: false }]);
-  assert.match((await check.inspect()).notes.join(" "), /Releases got the pack before HUI recorded each chief/u, "its title no longer decides");
+  const { check } = await fixture([{ id: "chief-1", name: "Releases", title: "Release helper", captain: true, skills: ids.slice(0, 1), recorded: false }]);
+  assert.match((await check.inspect()).notes.join(" "), /Releases got the pack before HUI recorded each Captain/u, "its title no longer decides");
 });
 
-test("a skill the pack no longer ships is reported, and a deleted seeded chief is an opt-out", async () => {
+test("a skill the pack no longer ships is reported, and a deleted home Captain is an opt-out", async () => {
   const ids = pack.skills.map((skill) => skill.name);
   const { check, botsDir } = await fixture([{ id: "chief-1", name: "Docs Bot", skills: ids, recorded: true }]);
   // What an older pack installed and this one dropped: recorded, untouched, and still in the bot's folder.
@@ -135,7 +135,7 @@ test("a skill the pack no longer ships is reported, and a deleted seeded chief i
 
   const report = await check.inspect();
   assert.deepEqual(report.items.map((item) => [item.id, item.status]), [["stale:chief-1:heartbeat", "blocked"]]);
-  assert.match(report.notes.join(" "), /The Chief of Staff HUI seeded was deleted/u);
+  assert.match(report.notes.join(" "), /The home Captain HUI seeded was deleted/u);
   assert.equal((await localBotSkills(botsDir).read("chief-1")).some((skill) => skill.name === "heartbeat"), true, "the check never deletes a skill");
 });
 

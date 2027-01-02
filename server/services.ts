@@ -14,7 +14,6 @@ import { BOT_CLEANUP_FILE, BOTS_DIR, BotInputError, BotNotFoundError, BotRegistr
 import { BotService } from "./bots/service.ts";
 import { remoteBots } from "./bots/remote.ts";
 import { createBotRoutes } from "./routes/bots.ts";
-import { createStaffRoutes } from "./routes/staff.ts";
 import { createGatewayTriggers } from "./bots/triggers-gateway.ts";
 import { hookBaseFromState, localTriggerHookFiles, servedHookBase } from "./bots/trigger-hooks.ts";
 import { readState } from "../cli/state.ts";
@@ -33,9 +32,9 @@ import { buildCallHandoff, buildCallRecord, callCompletion, callSettings, create
 import { optChatBotMemory } from "./bots/memory.ts";
 import { botHome, localBotFiles, operatorName as soulOperatorName } from "./bots/home.ts";
 import { readStaffPack } from "./staff/pack.ts";
-import { ensureStaff, recordChief, type StaffDeps } from "./staff/service.ts";
+import { ensureGroupCaptain, ensureStaff, renameGroupCaptain, type StaffDeps } from "./staff/service.ts";
 import { LEAD_PROMPT } from "./sessions/lead.ts";
-import { chiefCeilingRefusal } from "./sessions/chief-ceiling.ts";
+import { captainCeilingRefusal } from "./sessions/captain-ceiling.ts";
 import { leadRouting, resolveSubagentRoute } from "./sessions/session-route.ts";
 import { botTagPrefix, type BotReply, type BotView } from "./bots-format.ts";
 import { PullRequestStatuses } from "./integrations/pull-requests.ts";
@@ -150,7 +149,7 @@ import { createSupervisor, supervisorArtifactHash, type SupervisorOutcome } from
 import { createSupervisorJudge } from "./coordination/supervisor-judge.ts";
 import { summarizeWorkerStats } from "./agent-tools/worker-stats.ts";
 import { webTools } from "./web-search/service.ts";
-import { isChiefBot, chiefGroupLabel } from "./bots/chief-title.ts";
+import { captainGroupLabel, isCaptainBot } from "./bots/captain-title.ts";
 import { terminals, TerminalError } from "./terminals/terminals.ts";
 import { createSessionListHub } from "./sessions/list.ts";
 import { createFileRoutes } from "./routes/files.ts";
@@ -354,8 +353,9 @@ export const bots = new BotService({
   },
   report: (event) => recordDiagnosticEvent({ area: "session", ...event }),
 });
-/** The staff pack on disk, this gateway's bots, their own skills and SOUL.md, and Settings' routes: what the installer
- * needs to seed the Chief of Staff, keep every group chief current, and record a chief the route just created. */
+/** The staff pack on disk, this gateway's bots, their own skills and SOUL.md, the configured session groups and
+ * Settings' routes: what the installer needs to seed the home Captain and each group's Captain, keep the pack current in
+ * every bot that carries it, and archive the Chief of Staff bots the Captain pack replaced. */
 async function staffDeps(): Promise<StaffDeps> {
   return {
     pack: await readStaffPack(),
@@ -363,32 +363,37 @@ async function staffDeps(): Promise<StaffDeps> {
       const view = await bots.create(body);
       return { id: view.id };
     },
+    archiveBot: async (botId) => {
+      await bots.archive(botId);
+    },
+    setBotGroup: async (botId, group) => {
+      await botRegistry.update((current) => ({
+        bots: current.map((bot) => bot.id === botId ? { ...bot, group, updatedAt: new Date().toISOString() } : bot),
+        result: true,
+      }));
+    },
     bots: async () => (await botRegistry.list()).map((bot) => ({
       id: bot.id,
       name: bot.name,
       ...(bot.title ? { title: bot.title } : {}),
+      ...(bot.captain ? { captain: true as const } : {}),
       ...(bot.chief ? { chief: true as const } : {}),
       ...(bot.group ? { group: bot.group } : {}),
       ...(bot.worker ? { worker: bot.worker } : {}),
+      ...(bot.archived ? { archived: true as const } : {}),
     })),
-    skills: localBotSkills(),
+    groups: async () => (await readSessionGroups()).map((group) => ({
+      label: group.label,
+      ...(group.worker ? { worker: group.worker } : {}),
+      ...(group.cwd ? { cwd: group.cwd } : {}),
+    })),
+    // A Captain keeps its skills where it keeps its home: on its group's worker, or here.
+    skills: (bot) => botSkillFiles(bot.worker),
     soul: localBotFiles(),
     readSettings: readHuiSettings,
     writeSettings: writeHuiSettings,
   };
 }
-export const staffRoutes = createStaffRoutes({
-  groups: readSessionGroups,
-  bots: () => botRegistry.list(),
-  getBot: (id) => bots.get(id),
-  createBot: (body) => bots.create(body),
-  restoreBot: (id) => bots.restore(id),
-  // A chief keeps its skills where it keeps its home: on its group's worker, or here.
-  skills: (bot) => botSkillFiles(bot.worker?.id),
-  readSettings: readHuiSettings,
-  writeSettings: writeHuiSettings,
-  recordChief: async (botId) => recordChief(await staffDeps(), botId),
-});
 export const botRoutes = createBotRoutes({
   service: bots,
   readAttachments: async (sessionId, raw) => {
@@ -402,11 +407,14 @@ export const botRoutes = createBotRoutes({
 /** Bots imported from other platforms' templates (`bots/template-import.ts`), and exported as templates reviewed for
  * personal information (`bots/export.ts`), under `/__hui/bots`. */
 const localSkills = localBotSkills();
-/** The staff pack: seeds the Chief of Staff once, then keeps the pack's skills and routes current in it and in every
- * group chief (staff/, server/staff/service.ts). Deleting the seeded bot opts out; the record keeps HUI from seeding
- * it again. */
+/** The staff pack (the Captain pack, staff/): seeds the home Captain and one Captain per configured session group
+ * once, archives the Chief of Staff bots it replaced, then keeps the pack's skills and routes current in every bot that
+ * carries it (server/staff/service.ts). Deleting or archiving a Captain opts out; the record keeps HUI from seeding it
+ * again. `ensureGroupCaptain` seeds one new group's Captain when the operator creates the group. */
 export const staff = {
   ensure: async () => ensureStaff(await staffDeps()),
+  ensureGroupCaptain: async (group: { label: string; worker?: string; cwd?: string }) => ensureGroupCaptain(await staffDeps(), group),
+  renameGroupCaptain: async (from: string, to: string) => renameGroupCaptain(await staffDeps(), from, to),
 };
 // What a new bot would be offered: the tools every chat has and the skills of a new home folder, here or there.
 const newBotOffer = (worker?: string) => worker ? botWorkers.conversations(worker).offer(undefined, undefined, randomUUID()) : botConversations.offer(undefined, BOTS_DIR);
@@ -458,13 +466,13 @@ export const botTemplateRoutes = createBotTemplateRoutes({
 });
 /**
  * The session group a chat's bot works for, by its bot id: its stored New session defaults name the project directory
- * and the machine the sessions and children the bot's chat starts belong to (`group-session-defaults.ts`). Only a Chief
- * of Staff's own group lends them (`chiefGroupLabel`): a group is an ordinary field, and an ordinary bot filed under one
+ * and the machine the sessions and children the bot's chat starts belong to (`group-session-defaults.ts`). Only a
+ * Captain's own group lends them (`captainGroupLabel`): a group is an ordinary field, and an ordinary bot filed under one
  * keeps its own directory, machine and prompt. A bot of no group, or a label no group of the registry carries, answers
  * none.
  */
 async function groupForBot(botId: string): Promise<SessionGroupConfig | undefined> {
-  const label = chiefGroupLabel((await botRegistry.list()).find(({ id }) => id === botId));
+  const label = captainGroupLabel((await botRegistry.list()).find(({ id }) => id === botId));
   return label ? (await readSessionGroups()).find((group) => group.label === label) : undefined;
 }
 // A bot's chat lists the other bots in its `bots` prompt section, and a session the bots it may tag (a
@@ -481,19 +489,20 @@ durableHost().configureDurableBots(createDurableBots(durableHost(), {
   },
   // A bot's chat that turns tools back on (the operator allowed a request there) updates the roster's copy of its lists.
   recorded: (botId, access) => bots.accessRecorded(botId, access),
-  // A group chief works in its own folder, so its group's project lends its prompt the project's context file; a
+  // A group Captain works in its own folder, so its group's project lends its prompt the project's context file; a
   // worker's host asks for that directory too (`bot.project`).
   projectDir: async (botId) => (await groupForBot(botId))?.cwd,
-  // A chief's chat carries its delegation rule on every request (`hui_chief`), and an ordinary bot's carries none.
-  isChief: (botId) => bots.isChief(botId),
+  // A Captain's chat carries its delegation rule on every request (`hui_captain`), and an ordinary bot's carries none.
+  isCaptain: (botId) => bots.isCaptain(botId),
   // Only HUI's bot maker is offered `bot_admin`: the roster says which bot that is, and the gateway owns every rule.
   capability: (botId) => bots.canConfigureBots(botId),
 }));
 workers.serve("bot.section", async (workerId, params) => {
   const botId = typeof params["botId"] === "string" ? params["botId"] : undefined;
   const section = await bots.workerSection(workerId, botId);
-  // The title with it: a chief's chat hosted there carries `hui_chief` only if this gateway says the bot is a chief.
-  return { section: section ?? null, name: botId === undefined ? null : bots.identity(botId)?.name ?? null, chief: botId === undefined ? false : await bots.isChief(botId) };
+  // The role with it, under the field name this worker protocol has always used: a chat hosted there carries
+  // `hui_captain` only if this gateway says the bot is a Captain, and a worker of another release reads `chief`.
+  return { section: section ?? null, name: botId === undefined ? null : bots.identity(botId)?.name ?? null, chief: botId === undefined ? false : await bots.isCaptain(botId) };
 });
 // A bot's chat on a worker asks which directory its group's project is, so its prompt carries that project's context
 // file as a local chat's does; the same rule as `bot.section` answers only for a bot that runs on that worker, and a bot
@@ -508,7 +517,7 @@ workers.serve("bot.project", async (workerId, params) => {
 /** The bot list every Bots screen shares, recomputed while one listens, like the session list. */
 export const botList = createSessionListHub<BotView>(async () => [{ label: "bots", sessions: await bots.list({ archived: "all" }) }]);
 export const subagents = new SubagentService(liveSessions);
-// A chief's children belong to the project and machine its group states, not to the chief's own bot folder.
+// A Captain's children belong to the project and machine its group states, not to the Captain's own bot folder.
 subagents.botGroup = groupForBot;
 const taskSuggestions = new TaskSuggestionStore({ onChange: (id) => liveSessions.notifySnapshot(id) });
 export const artifacts = new ArtifactStore({
@@ -1472,7 +1481,7 @@ liveSessions.watchQuestionCards((sessionId, questions) => {
   }));
 });
 
-/* ── the coordination tools ── a group's chief and its sessions read and write the same board the operator does,
+/* ── the coordination tools ── a group's Captain and its sessions read and write the same board the operator does,
  * through `coordination.json`, so nothing here lives in a session's process or a browser tab. */
 
 /** The session a coordination tool belongs to, as the tools need it. */
@@ -1489,11 +1498,11 @@ async function coordinationSession(sessionId: string): Promise<ToolSession | und
 }
 
 
-/** Whether this conversation is a group chief's chat: only a chief answers another session's card or states a
+/** Whether this conversation is a group Captain's chat: only a Captain answers another session's card or states a
  * requirement the whole group must follow. */
-async function isChiefSession(sessionId: string): Promise<boolean> {
+async function isCaptainSession(sessionId: string): Promise<boolean> {
   const record = (await readRegistry()).find((each) => each.id === sessionId);
-  return record?.bot ? bots.isChief(record.bot).catch(() => false) : false;
+  return record?.bot ? bots.isCaptain(record.bot).catch(() => false) : false;
 }
 
 /** `read_coordination`, `answer_ask`, `record_revision` and `ack_revision`, on the board the dashboard shows. */
@@ -1502,7 +1511,7 @@ export const coordinationTools = new CoordinationTools({
   snapshot: () => coordinationRoutes.snapshot(),
   answerAsk: (askId, request) => coordinationRoutes.answer(askId, request),
   session: coordinationSession,
-  isChief: isChiefSession,
+  isCaptain: isCaptainSession,
 });
 
 /** A session's row on the shared status, as the gateway states it when its group has none yet. */
@@ -1529,14 +1538,14 @@ async function setCoordinationState(record: SessionRecord, state: CoordinationSe
   await coordinationStore.patchSessionRow(record.group, coordinationBaseRow(record, state), { state, updatedAt: new Date().toISOString() });
 }
 
-/** The `## Coordination` section a chief's chat and an Autonomous session carry on every request, composed again each
+/** The `## Coordination` section a Captain's chat and an Autonomous session carry on every request, composed again each
  * time so a compacted conversation still knows what its group is doing. */
 async function coordinationBriefFor(sessionId: string): Promise<string | undefined> {
   const record = (await readRegistry()).find((each) => each.id === sessionId);
   if (!record || record.subagent || !record.group) return undefined;
-  const chief = await isChiefSession(sessionId);
-  if (!chief && resolveAutonomousMode(record) === "off") return undefined;
-  return coordinationBriefSection(await coordinationRoutes.snapshot(), { group: record.group, sessionId, isChief: chief });
+  const captain = await isCaptainSession(sessionId);
+  if (!captain && resolveAutonomousMode(record) === "off") return undefined;
+  return coordinationBriefSection(await coordinationRoutes.snapshot(), { group: record.group, sessionId, isCaptain: captain });
 }
 
 durableHost().setCoordinationBrief(coordinationBriefFor);
@@ -1620,15 +1629,15 @@ liveSessions.setAbortListener((id) => managedBrowser.closeOwner(id));
 
 /** `create_session`: an ordinary top-level session, not a child. Its target group's New session defaults decide its
  * directory, machine, Git mode and base ref; its model and reasoning come from HUI's Settings — the route the call
- * names, or a raw model Settings selects, else the primary — and never from the caller's own model and thinking. A chief
- * that reached its ceiling (`chief-ceiling.ts`) is refused here, before the session exists. */
+ * names, or a raw model Settings selects, else the primary — and never from the caller's own model and thinking. A
+ * Captain that reached its ceiling (`captain-ceiling.ts`) is refused here, before the session exists. */
 async function createSessionFromAgent(callerSessionId: string, params: Record<string, unknown>) {
   const records = await readRegistry();
   const caller = records.find(({ id }) => id === callerSessionId);
   if (!caller) throw new Error("Conversation no longer exists.");
   const owner = caller.bot ? (await bots.list({ archived: "all" })).find(({ id }) => id === caller.bot) : undefined;
-  if (!owner || !isChiefBot(owner)) throw new Error("Only a Chief of Staff bot can create an ordinary session. Use sessions_spawn for a fast child.");
-  const ceiling = chiefCeilingRefusal(records, owner.id, Date.now(), (id) => liveSessions.status(id));
+  if (!owner || !isCaptainBot(owner)) throw new Error("Only a Captain bot can create an ordinary session. Use sessions_spawn for a fast child.");
+  const ceiling = captainCeilingRefusal(records, owner.id, Date.now(), (id) => liveSessions.status(id));
   if (ceiling) throw new Error(ceiling);
   const prompt = typeof params["prompt"] === "string" ? params["prompt"].trim() : "";
   if (!prompt) throw new Error("A new session needs its brief: pass it as prompt.");
@@ -1640,7 +1649,7 @@ async function createSessionFromAgent(callerSessionId: string, params: Record<st
   const label = text("group") ?? owner.group ?? caller.group ?? "";
   // A stored group lends its New session defaults. A label the registry does not carry yet stays a label: a call that
   // names its own directory may open the session there, and one that names none is refused rather than placed in the
-  // chief's own folder.
+  // Captain's own folder.
   const stored = label ? groupNamed(label, await readSessionGroups()) : undefined;
   const requestedCwd = text("cwd");
   if (label && !stored && !requestedCwd) {
@@ -1654,7 +1663,7 @@ async function createSessionFromAgent(callerSessionId: string, params: Record<st
       ? { kind: "worker", worker: (await workers.list()).find(({ id, name }) => id === requestedWorker || name === requestedWorker)?.id ?? requestedWorker }
       : undefined;
   const defaults = groupSessionDefaults({
-    // A stored group that names no directory refuses rather than place the session in the chief's own bot folder.
+    // A stored group that names no directory refuses rather than place the session in the Captain's own bot folder.
     ...(stored ? { group: stored } : {}),
     caller: { cwd: caller.cwd, ...(caller.worker ? { worker: caller.worker } : {}) },
     requested: {
@@ -1824,7 +1833,7 @@ registerAgentToolHandler(async (invocation) => {
   if (invocation.action === "worker_stats") {
     return workerStatsFromAgent(invocation.callerSessionId);
   }
-  // A session's group board, and the four tools a chief or an executing session reads it with.
+  // A session's group board, and the four tools a Captain or an executing session reads it with.
   if (invocation.action === "read_coordination") return coordinationTools.read(invocation.callerSessionId);
   if (invocation.action === "answer_ask") return coordinationTools.answer(invocation.callerSessionId, invocation.params);
   if (invocation.action === "record_revision") return coordinationTools.recordRevision(invocation.callerSessionId, invocation.params);
@@ -2221,6 +2230,12 @@ export const sessionRoutes = createSessionRoutes({
   views: sessionViews,
   bots,
   workers,
+  // A group created from the sidebar or an API call has its Captain from the moment it exists, and one renamed keeps
+  // the Captain it has.
+  captains: {
+    ensure: (group) => staff.ensureGroupCaptain(group),
+    rename: (from, to) => staff.renameGroupCaptain(from, to),
+  },
 });
 export const sessionActionRoutes = createSessionActionRoutes({
   lifecycle: { updateSession, forkRequest, forkFromSession },

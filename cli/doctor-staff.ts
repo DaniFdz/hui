@@ -1,10 +1,10 @@
 /**
- * `hui doctor`: the staff pack (staff/). The gateway seeds the Chief of Staff once and installs the pack's skills into
- * its home and into each group chief's; this check reports, per bot, a shipped skill whose text changed, which `--fix`
+ * `hui doctor`: the staff pack (staff/, the Captain pack). The gateway seeds the home Captain and each group's Captain
+ * and installs the pack's skills into their homes; this check reports, per bot, a shipped skill whose text changed, which `--fix`
  * installs, a skill the operator or the bot edited, which the pack never overwrites, a skill the pack no longer ships,
  * which the operator can delete, and SOUL.md: newer pack text for a soul HUI installed and nobody changed, which `--fix`
  * installs, while an edited, removed or unrecorded one is reported and kept. A gateway that never seeded a pack is fine
- * (the next start does), and a deleted Chief of Staff is an opt-out, not a problem.
+ * (the next start does), and a deleted Captain is an opt-out, not a problem.
  */
 import { readFile } from "node:fs/promises";
 
@@ -30,14 +30,16 @@ async function bots(file: string): Promise<readonly StaffBot[]> {
   try {
     const parsed = JSON.parse(await readFile(file, "utf8")) as { bots?: unknown };
     return (Array.isArray(parsed.bots) ? parsed.bots : []).flatMap((raw) => {
-      const record = raw as { id?: unknown; name?: unknown; title?: unknown; chief?: unknown; group?: unknown; worker?: unknown };
+      const record = raw as { id?: unknown; name?: unknown; title?: unknown; captain?: unknown; chief?: unknown; group?: unknown; worker?: unknown; archived?: unknown };
       // The same shape the registry accepts: a record it would refuse is not one whose skills can be read.
       if (typeof record.id !== "string" || !BOT_ID.test(record.id)) return [];
       return [{
         id: record.id,
         name: typeof record.name === "string" ? record.name : record.id,
         ...(typeof record.title === "string" ? { title: record.title } : {}),
+        ...(record.captain === true ? { captain: true as const } : {}),
         ...(record.chief === true ? { chief: true as const } : {}),
+        ...(record.archived === true ? { archived: true as const } : {}),
         ...(typeof record.group === "string" ? { group: record.group } : {}),
         ...(typeof record.worker === "string" ? { worker: record.worker } : {}),
       }];
@@ -74,10 +76,14 @@ export function createStaffCheck(options: StaffDoctorOptions = {}): DoctorCheck 
     return {
       pack: await readStaffPack(),
       stateFile,
-      // --fix never seeds a bot: doctor runs with the gateway stopped, and a deleted one is an opt-out.
-      createBot: async () => { throw new Error("hui doctor never creates the Chief of Staff; start the gateway instead."); },
+      // --fix never seeds a bot, and never archives one: doctor runs with the gateway stopped, `cli/doctor-captains.ts`
+      // owns archiving a Chief of Staff it reports, and a deleted Captain is an opt-out.
+      createBot: async () => { throw new Error("hui doctor never creates a Captain; start the gateway instead."); },
+      archiveBot: async () => { throw new Error("hui doctor never archives a bot; run hui doctor --fix, which checks the Captains first."); },
+      setBotGroup: async () => { throw new Error("hui doctor never changes a bot's group."); },
+      groups: async () => [],
       bots: () => bots(botsFile),
-      skills: localBotSkills(options.botsDir),
+      skills: () => localBotSkills(options.botsDir),
       soul: localBotFiles(options.botsDir),
       readSettings: readHuiSettings,
       writeSettings: writeHuiSettings,
@@ -87,7 +93,7 @@ export function createStaffCheck(options: StaffDoctorOptions = {}): DoctorCheck 
   async function inspect(): Promise<DoctorResult> {
     const state = await readStaffState({ stateFile });
     if (!state) {
-      return { id: "staff", title: "Staff pack", status: "ok", summary: "No staff pack installed yet", items: [], notes: ["Start the gateway once: it seeds the Chief of Staff and installs the pack's skills."] };
+      return { id: "staff", title: "Staff pack", status: "ok", summary: "No staff pack installed yet", items: [], notes: ["Start the gateway once: it seeds the home Captain and each group's Captain, and installs the pack's skills."] };
     }
     const plan = await staffPlan(await deps());
     const items: DoctorItem[] = plan.bots.flatMap((bot) => [
@@ -123,14 +129,14 @@ export function createStaffCheck(options: StaffDoctorOptions = {}): DoctorCheck 
         ...(soulUpdates ? [`${soulUpdates} SOUL.md file${soulUpdates === 1 ? "" : "s"} can take the shipped text`] : []),
         ...(soulKept ? [`${soulKept} SOUL.md file${soulKept === 1 ? "" : "s"} kept${soulUnrecorded ? ` (${soulUnrecorded} with no install record)` : ""}`] : []),
         ...(stale ? [`${stale} skill${stale === 1 ? "" : "s"} the pack no longer ships`] : []),
-      ].join("; ") || "Every chief's skills and SOUL.md match the shipped pack",
+      ].join("; ") || "Every Captain's skills and SOUL.md match the shipped pack",
       items,
       notes: [
         ...(plan.botId && !plan.bots.some((bot) => bot.botId === plan.botId)
-          ? ["The Chief of Staff HUI seeded was deleted: that is how the operator opts out, and HUI does not seed another."]
+          ? ["The home Captain HUI seeded was deleted: that is how the operator opts out, and HUI does not seed another."]
           : []),
         ...(adopted.length
-          ? [`${adopted.map((bot) => bot.name).join(", ")} got the pack before HUI recorded each chief: what already matches it byte for byte is recorded, what is missing is installed, and what differs is kept and reported as having no install record.`]
+          ? [`${adopted.map((bot) => bot.name).join(", ")} got the pack before HUI recorded each Captain: what already matches it byte for byte is recorded, what is missing is installed, and what differs is kept and reported as having no install record.`]
           : []),
         "The pack owns skills/ and a SOUL.md it can prove nobody edited; USER.md, MEMORY.md and BOOTSTRAP.md are the bot's and the operator's, and no upgrade writes them.",
       ],

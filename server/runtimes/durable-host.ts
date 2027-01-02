@@ -238,7 +238,7 @@ export type DurableHostOptions = {
    * by the gateway: no host imports the factory modules. Absent, `none`, or a failing lookup keeps the four validated
    * lane tools out of a conversation's offer. */
   factoryLaneRoleFor?: (sessionId: string) => Promise<FactoryLaneRole>;
-  /** The `## Coordination` section a chief's chat or an Autonomous session carries on every request; the gateway
+  /** The `## Coordination` section a Captain's chat or an Autonomous session carries on every request; the gateway
    * answers from its coordination store, and a host without one leaves it out. */
   coordinationFor?: (sessionId: string) => Promise<string | undefined>;
   /** The `## Artifacts` section a conversation with artifacts carries on every request; the gateway answers from its
@@ -280,9 +280,9 @@ export type DurableBots = {
   state(reader: DocumentReader, conversationId: ConversationId): Promise<DurableBotState | undefined>;
   /** Whether a bot's chat may call the HUI tool `action`, whatever it was offered. */
   mayCall(state: DurableBotState, action: string): boolean;
-  /** Whether the bot is a chief of staff, as its title says (`bots/chief-title.ts`): only a chief's chat carries the
-   * `hui_chief` prompt section. */
-  isChief(state: DurableBotState): Promise<boolean>;
+  /** Whether the bot is a Captain, as its record and title say (`bots/captain-title.ts`): only a Captain's chat
+   * carries the `hui_captain` prompt section. */
+  isCaptain(state: DurableBotState): Promise<boolean>;
   /** The bot's own skill folder on this host; undefined on a host that keeps no bots' homes. */
   skillsDir(state: DurableBotState): string | undefined;
   /** The own skill folder of the bot `botId`, for a subagent that loads a bot's skills. */
@@ -463,7 +463,7 @@ export class DurableHost implements ExtensionHost {
       return bots && state ? { skills: (skills) => bots.skills(skills, state), section: (skills, selectedTools) => bots.skillsPrompt(skills, selectedTools) } : undefined;
     };
     this.prompt.skillDirsFor = (conversationId) => this.skillDirsFor(conversationId);
-    // A chief works in its own folder, so its group's project lends the prompt its context file beside the folder's own.
+    // A Captain works in its own folder, so its group's project lends the prompt its context file beside the folder's own.
     this.prompt.projectContextFor = async (conversationId) => {
       const bots = this.#bots;
       if (!bots) return undefined;
@@ -473,13 +473,13 @@ export class DurableHost implements ExtensionHost {
     };
     this.prompt.ultraFor = (conversationId) => this.#ultra.has(this.#callers.get(conversationId) ?? "");
     this.prompt.autonomousModeFor = (conversationId) => this.#autonomous.get(this.#callers.get(conversationId) ?? "");
-    // A Chief of Staff's chat carries its delegation rule on every request, never a skill body it must choose to read;
-    // an ordinary bot's chat, a session's and a subagent's carry none.
-    this.prompt.chiefFor = async (conversationId) => {
+    // A Captain's chat carries its delegation rule on every request, never a skill body it must choose to read; an
+    // ordinary bot's chat, a session's and a subagent's carry none.
+    this.prompt.captainFor = async (conversationId) => {
       const bots = this.#bots;
       if (!bots) return false;
       const state = await this.botStateFor(conversationId).catch(() => undefined);
-      return state ? bots.isChief(state) : false;
+      return state ? bots.isCaptain(state) : false;
     };
     const goalFor = options.goalFor;
     if (goalFor) {

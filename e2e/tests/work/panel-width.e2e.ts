@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Screen } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-const deepFile = "staff/skills/chief-mode/playbooks/authoring-a-skill.md";
+const deepFile = "staff/skills/captain-mode/playbooks/authoring-a-skill.md";
 
 async function dragBoundary(screen: Screen, handle: Locator, x: number) {
   const box = await handle.boundingBox();
@@ -16,7 +16,7 @@ async function dragBoundary(screen: Screen, handle: Locator, x: number) {
 
 test("the Files navigator widens and narrows from its edge, keeps the width and shows a full path on hover", { tags: ["WORK-083"], platforms: ["web"] }, async ({ screen, hui }) => {
   const repository = await hui.repository();
-  await mkdir(join(repository.path, "staff", "skills", "chief-mode", "playbooks"), { recursive: true });
+  await mkdir(join(repository.path, "staff", "skills", "captain-mode", "playbooks"), { recursive: true });
   await writeFile(join(repository.path, deepFile), "# Authoring a skill\n");
   const session = await hui.createSession({ title: "Widen the Files navigator", cwd: repository.path });
 
@@ -58,7 +58,7 @@ test("the Files navigator widens and narrows from its edge, keeps the width and 
   await expect.poll(width).toBe(264);
 
   // A name the width cuts short shows its whole path on hover.
-  for (const folder of ["staff", "skills", "chief-mode", "playbooks"]) {
+  for (const folder of ["staff", "skills", "captain-mode", "playbooks"]) {
     const row = screen.getByRole("button", folder);
     if (await row.getAttribute("aria-expanded") !== "true") await row.tap();
   }
@@ -68,7 +68,7 @@ test("the Files navigator widens and narrows from its edge, keeps the width and 
 
 test("the changed-file list widens and narrows from its edge, keeps the width and shows a full path on hover", { tags: ["WORK-084"], platforms: ["web"] }, async ({ screen, hui }) => {
   const repository = await hui.repository();
-  await mkdir(join(repository.path, "staff", "skills", "chief-mode", "playbooks"), { recursive: true });
+  await mkdir(join(repository.path, "staff", "skills", "captain-mode", "playbooks"), { recursive: true });
   await writeFile(join(repository.path, deepFile), "# Authoring a skill\n");
   await writeFile(join(repository.path, "readme.md"), "# Notes\n");
   repository.git("add", "readme.md");

@@ -176,12 +176,12 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
   pi.registerTool({
     name: "create_session",
     label: "Create session",
-    description: "Create an ordinary top-level session: its own chat in the sidebar, in a group, optionally in a new Git worktree and on a worker. The target group's New session defaults decide its directory, machine, Git environment and base ref. It becomes the PR lead: HUI gives it the phase protocol, and it delegates investigation, implementation, verification and review to subagents rather than doing them itself. Only a Chief of Staff bot may call this; every other agent is refused and uses sessions_spawn for a fast child.",
+    description: "Create an ordinary top-level session: its own chat in the sidebar, in a group, optionally in a new Git worktree and on a worker. The target group's New session defaults decide its directory, machine, Git environment and base ref. It becomes the PR lead: HUI gives it the phase protocol, and it delegates investigation, implementation, verification and review to subagents rather than doing them itself. Only a Captain bot may call this; every other agent is refused and uses sessions_spawn for a fast child.",
     promptSnippet: "Create a new session for a task that will take more than a quick reply",
     promptGuidelines: [
-      "Only a Chief of Staff bot may create a session. A normal agent must use sessions_spawn for a fast child; a writing task it cannot delegate is reported to the operator instead.",
+      "Only a Captain bot may create a session. A normal agent must use sessions_spawn for a fast child; a writing task it cannot delegate is reported to the operator instead.",
       "Use sessions_spawn only for fast iteration: a read-only probe, one command, one small check, one reply.",
-      "Pass the whole brief as prompt. HUI marks it as coming from you, so write the brief itself, with no header of your own. Name the group; a group chief's own group is the default. The group's New session defaults decide the directory, machine, Git environment and base ref, so pass worker or worktree only for a group that sets none. Pass branchName with a worktree, or let HUI name it.",
+      "Pass the whole brief as prompt. HUI marks it as coming from you, so write the brief itself, with no header of your own. Name the group; a group Captain's own group is the default. The group's New session defaults decide the directory, machine, Git environment and base ref, so pass worker or worktree only for a group that sets none. Pass branchName with a worktree, or let HUI name it.",
       "The session is top-level and owns its work. It is not in your subagent tree, so sessions_list and sessions_history do not show it; the operator can open it in the sidebar.",
       "The session is the PR lead, not a worker. It gets HUI's phase protocol and must spawn explorer, worker, verifier and reviewer subagents; create the lead on the selected model; never name a raw model, and never create another session for a phase.",
     ],
@@ -585,7 +585,7 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
   pi.registerTool({
     name: "answer_ask",
     label: "Answer an ask",
-    description: "Answer one card on the operator's dashboard through HUI's own answer path, so answering here and answering in the dashboard are one decision. A chief may answer any card in its group; a session answers its own.",
+    description: "Answer one card on the operator's dashboard through HUI's own answer path, so answering here and answering in the dashboard are one decision. A Captain may answer any card in its group; a session answers its own.",
     promptSnippet: "Answer a dashboard card in this chat",
     promptGuidelines: [
       "Answer with the option id the card offers (its optionId) and, when the card takes an answer typed by a person, the words this chat would use (its text).",

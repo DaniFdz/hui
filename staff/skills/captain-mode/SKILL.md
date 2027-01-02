@@ -1,9 +1,9 @@
 ---
-name: chief-mode
+name: captain-mode
 description: "Use when leading a HUI task from request to evidence: restate the goal, pick one playbook, use a child only for fast iteration, and hand the rest to its own session."
 ---
 
-# Chief mode
+# Captain mode
 
 ## 1. Restate the goal
 
@@ -98,7 +98,7 @@ hardest work and lower it for routine work.
 **The lead is opt-in.** Inside a session started for a task, or when the operator asks for
 one, `lead` owns it end to end, spawns its own fast workers, reads their evidence, retries
 them and reports one rollup. It messages this chat only for a real decision. Never make a
-lead the chief's default for ordinary work.
+lead the Captain's default for ordinary work.
 
 **A session you started runs Autonomous.** `create_session` starts it on the Autonomous mode, and it drives
 its task to a verified outcome without waiting for an approval: it states its plan in its own reply and carries on, so

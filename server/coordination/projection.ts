@@ -1,7 +1,7 @@
 /**
  * What the shared status dashboard shows, derived from three sources and owned by none of them: the session registry
  * (one row per session a group works on), the gateway's live pending questions (a card the operator can answer right
- * now), and the durable store (`store.ts`: asks raised by a chief, and what was already answered).
+ * now), and the durable store (`store.ts`: asks raised by a Captain, and what was already answered).
  *
  * Pure on purpose: it reads what it is handed and answers one `CoordinationSnapshot`, so a test proves the merge and
  * the state rules without a gateway, a registry or a session process.
@@ -161,7 +161,7 @@ const KNOWN_ASK_KINDS: ReadonlySet<string> = new Set(["question", "secret", "dec
 export const needsOperator = (ask: DurableAsk) => ask.state === "open" || ask.state === "answered";
 
 /** What one session is doing. The operator's board says what cannot move without them first (a blocked row) and what is
- * finished; otherwise a state a chief or the gateway wrote stands, because switching Autonomous mode on moves the row
+ * finished; otherwise a state a Captain or the gateway wrote stands, because switching Autonomous mode on moves the row
  * before anything else knows it changed. A row nobody stated is derived: a completed goal is finished work waiting on its
  * merge, autonomous work executes and everything else plans. */
 function coordinationState(
@@ -203,7 +203,7 @@ function sessionRow(
     ...(stored?.lastSupervisorNote ? { lastSupervisorNote: stored.lastSupervisorNote } : {}),
     ...(stored?.paused ? { paused: true as const } : {}),
     // Who keeps it moving. An Autonomous session is the supervisor's to continue; every other one waits for the operator,
-    // which is what a chief needs to read before it treats a row as someone else's to push.
+    // which is what a Captain needs to read before it treats a row as someone else's to push.
     driver: facts.autonomous ? "supervisor" as const : "operator" as const,
     updatedAt: facts.updatedAt ?? stored?.updatedAt ?? new Date(0).toISOString(),
   };

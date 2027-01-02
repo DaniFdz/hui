@@ -49,7 +49,7 @@ Pass one route name to `sessions_spawn`, never a route and a model together.
 
 Choose the narrowest route that finishes the job. A fix round, a retry, and a follow-up each get a fresh child with a consolidated brief: the original goal, the prior result, the branch, and the new feedback. Resume an existing child only when the work needs state that cannot move, such as its checkout, uncommitted changes, or a running process.
 
-A **lead** is a session with a different brief, not a sixth route and not the chief's default. Use one only inside a session the operator started for the task, or when they ask for one: give it the whole task, name the `lead` skill, and tell it to spawn its own fast workers and report once. Its workers' completions go to the lead. It messages this chat with `sessions_send` only for a real decision.
+A **lead** is a session with a different brief, not a sixth route and not the Captain's default. Use one only inside a session the operator started for the task, or when they ask for one: give it the whole task, name the `lead` skill, and tell it to spawn its own fast workers and report once. Its workers' completions go to the lead. It messages this chat with `sessions_send` only for a real decision.
 
 A route HUI refuses is not usable: it is unknown, or its model is missing from the catalog. Spawn without a route, inherit the caller's model, and say so in the ledger row.
 

@@ -8,7 +8,7 @@ import type { Settings } from "../api/settings.ts";
 import { SubagentService } from "./subagents.ts";
 import { SUBAGENT_NO_REPLY } from "./subagent-completion.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
-import { chiefGroupLabel } from "../bots/chief-title.ts";
+import { captainGroupLabel } from "../bots/captain-title.ts";
 import { workers, type RemoteSessionSink } from "../workers.ts";
 import { RuntimeUnreachableError } from "../runtimes/types.ts";
 import type {
@@ -437,12 +437,12 @@ test("a bot filed under a group that is not a chief keeps its own directory and 
   t.onTestFinished(() => { state.service.dispose(); state.manager.disposeAll(); });
   state.manager.ensure(helper);
   await waitForStatus(state.manager, helper.id, "idle");
-  // What services.ts answers for a bot's group: only a Chief of Staff's group lends its project and machine, so a bot
+  // What services.ts answers for a bot's group: only a Captain's group lends its project and machine, so a bot
   // the operator filed under one still starts its children in its own directory, on its own machine.
   const bots = [{ id: "release-helper", title: "Release helper", group: "Releases" }];
   const groups = [{ label: "Releases", cwd: "/project/releases", worker: "group-machine" }];
   state.service.botGroup = async (botId) => {
-    const label = chiefGroupLabel(bots.find((bot) => bot.id === botId));
+    const label = captainGroupLabel(bots.find((bot) => bot.id === botId));
     return label ? groups.find((group) => group.label === label) : undefined;
   };
   await state.service.initialize();

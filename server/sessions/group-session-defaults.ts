@@ -1,29 +1,29 @@
 /**
- * The New session defaults a group lends to a session a Chief of Staff creates with `create_session`. A value the group
- * stores wins over the chief's argument and over the caller's context, so the group's directory, machine, Git mode,
+ * The New session defaults a group lends to a session a Captain creates with `create_session`. A value the group
+ * stores wins over the Captain's argument and over the caller's context, so the group's directory, machine, Git mode,
  * base ref and Autonomous mode hold for every session it owns. An argument fills in only what the group leaves unset.
  *
- * A chief works in its own bot folder, which belongs to no project: a grouped session never falls back to it, and a
+ * A Captain works in its own bot folder, which belongs to no project: a grouped session never falls back to it, and a
  * group that names no directory refuses with one sentence rather than place work in the bot's home.
  */
 import type { AutonomousMode } from "../api/sessions.ts";
 import type { SessionGroupConfig } from "./sessions.ts";
 
-/** A chief named `local` explicitly, or a worker to place the session on. */
+/** A Captain named `local` explicitly, or a worker to place the session on. */
 export type RequestedWorker = { kind: "local" } | { kind: "worker"; worker: string };
 
-/** What a grouped chief reads when neither its group nor its call names the project its sessions belong to. */
+/** What a grouped Captain reads when neither its group nor its call names the project its sessions belong to. */
 export const GROUP_PROJECT_MISSING = "This group has no project directory. Set it in the group's New session defaults.";
 
-/** The stored group a chief's call names, by its label exactly as the registry keeps it. Undefined when no group carries
+/** The stored group a Captain's call names, by its label exactly as the registry keeps it. Undefined when no group carries
  * it: a call that names its own directory may open a session under a new label, and one that names none is refused by
- * name (`createSessionFromAgent`), never placed in the chief's own folder. */
+ * name (`createSessionFromAgent`), never placed in the Captain's own folder. */
 export function groupNamed<Group extends { label: string }>(label: string, groups: readonly Group[]): Group | undefined {
   return groups.find((group) => group.label === label);
 }
 
 /**
- * Where a session a chief starts works: its group's directory, or the one the call named. It is never the chief's own
+ * Where a session a Captain starts works: its group's directory, or the one the call named. It is never the Captain's own
  * folder, which belongs to the bot rather than to a project: a group that names neither refuses with
  * `GROUP_PROJECT_MISSING`. Without a group there is no project, and the caller's own directory stands.
  */

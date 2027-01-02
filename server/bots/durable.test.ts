@@ -153,25 +153,25 @@ test("a plain conversation is offered none of a bot's own tools or sections, and
   assert.deepEqual(agent?.tools, { remove: ["notify_user", "factory_advance", "factory_loop_back", "factory_record_artifact", "factory_node_done", "factory_escalate"] }, "nothing is filtered but the notification tool, which Settings leaves off, and the Factory lane/node tools");
 });
 
-test("a chief's chat carries its delegation rule on every prompt, and an ordinary bot's chat carries none", { timeout: 60_000 }, async (t) => {
+test("a Captain's chat carries its delegation rule on every prompt, and an ordinary bot's chat carries none", { timeout: 60_000 }, async (t) => {
   const f = await fixture(t);
-  const { chiefSection } = await import("../runtimes/durable-prompt.ts");
-  const { isChiefTitle } = await import("./chief-title.ts");
+  const { captainSection } = await import("../runtimes/durable-prompt.ts");
+  const { isCaptainTitle } = await import("./captain-title.ts");
   // The gateway supplies both from its roster (`server/services.ts`): the bot id becomes the title the operator set.
-  const titles = new Map([["bot-chief", "Chief of Staff · Payments"], ["bot-helper", "Helper"]]);
-  f.bots.isChief = (botId) => isChiefTitle(titles.get(botId));
+  const titles = new Map([["bot-captain", "Captain · Payments"], ["bot-helper", "Helper"]]);
+  f.bots.isCaptain = (botId) => isCaptainTitle(titles.get(botId));
   const port = durableBotConversations(f.host, fakeMemory());
   const prompt = async (botId: string) => {
     const id = durableConversationId(await port.create({ botId, cwd: f.cwd, memory: { name: botId } }))!;
     return f.host.prompt.render(f.cwd, ["read", "sessions_spawn", "create_session"], id);
   };
 
-  const chief = await prompt("bot-chief");
-  assert.ok(chief.includes(chiefSection()), "the chief section, whole");
-  assert.match(chief, /## Delegate by default/u);
-  assert.match(chief, /- Fast iteration is a child:.*`sessions_spawn`/u);
-  assert.match(chief, /- Everything else is a session:.*`create_session`.*lead for one PR/u);
-  assert.match(chief, /you write no code a worker or a session can write/u);
+  const captain = await prompt("bot-captain");
+  assert.ok(captain.includes(captainSection()), "the Captain section, whole");
+  assert.match(captain, /## Delegate by default/u);
+  assert.match(captain, /- Fast iteration is a child:.*`sessions_spawn`/u);
+  assert.match(captain, /- Everything else is a session:.*`create_session`.*lead for one PR/u);
+  assert.match(captain, /you write no code a worker or a session can write/u);
 
   const helper = await prompt("bot-helper");
   assert.doesNotMatch(helper, /Delegate by default|sessions_spawn`\. Name the one reply/u, "an ordinary bot's chat carries none");

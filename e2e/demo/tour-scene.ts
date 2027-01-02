@@ -171,26 +171,29 @@ export const tourScene: Scene = {
   chapter: "Agents working together",
   viewport: [1280, 720],
   path: "/bots",
-  // The fresh demo world seeds its own ungrouped Chief of Staff before the scene's setup archives it: its row on the
-  // roster is what proves the Bots route and its list are loaded before recording starts.
-  ready: { css: ".bot-row__name", text: "Chief of Staff" },
-  /** The team the clip walks is alive before recording starts: Scout, Piper, Pixel and Owl, the Storefront group's chief,
-   * Owl's pages listener and the note Scout remembers. The seeded ungrouped chief is archived (never deleted), the way
+  // The fresh demo world seeds its own ungrouped Captain before the scene's setup archives it: its row on the roster is
+  // what proves the Bots route and its list are loaded before recording starts.
+  ready: { css: ".bot-row__name", text: "Captain" },
+  /** The team the clip walks is alive before recording starts: Scout, Piper, Pixel and Owl, the Storefront group's Captain,
+   * Owl's pages listener and the note Scout remembers. The seeded ungrouped Captain is archived (never deleted), the way
    * the bots clip leaves the roster its own. */
   async setup({ api, director }) {
     try {
       const { bots } = await api("GET", "/__hui/bots");
-      const seeded = (bots as { id: string; title?: string; group?: string }[]).find((entry) => entry.title === "Chief of Staff" && !entry.group);
+      const seeded = (bots as { id: string; title?: string; group?: string }[]).find((entry) => entry.title === "Captain" && !entry.group);
       if (seeded) await api("DELETE", `/__hui/bots/${seeded.id}`);
     } catch (error) {
-      process.stderr.write(`The seeded Chief of Staff stayed on the roster: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.stderr.write(`The seeded Captain stayed on the roster: ${error instanceof Error ? error.message : String(error)}\n`);
     }
     const soul = (who: string) => `# Who I am\n${who} Short answers, always with the next step.\n`;
     const { bot: scout } = await api("POST", "/__hui/bots", { name: "Scout", title: "Release captain", avatar: { shape: "blob", color: "#5b8cff" }, soul: soul("Scout, the team's release captain.") });
     await api("POST", "/__hui/bots", { name: SHEPHERD, title: "PR shepherd", avatar: { shape: "blob", color: "#34c38f" }, soul: soul("Piper, who watches pull requests until they merge.") });
     await api("POST", "/__hui/bots", { name: "Pixel", title: "Design reviewer", avatar: { shape: "heart", color: "#ff7a6b", ears: "cat" }, soul: soul("Pixel, who reviews UI changes.") });
     const { bot: owl } = await api("POST", "/__hui/bots", { name: OFFICER, title: "On-call SRE", avatar: { emoji: "🦉" }, soul: soul("Owl, the on-call SRE for payments.") });
-    const { bot: chief } = await api("POST", "/__hui/staff/chiefs", { group: "Storefront" });
+    // The Storefront group's Captain, which the gateway seeded with the group before the clip.
+    const { bots: roster } = await api("GET", "/__hui/bots");
+    const chief = (roster as { id: string; name: string; group?: string }[]).find((entry) => entry.group === "Storefront");
+    if (!chief) throw new Error("The Storefront group has no Captain");
     storefrontChief = chief.name;
     const { hook } = await api("POST", `/__hui/bots/${owl.id}/triggers`, {
       name: "Pages", source: "listener", filter: { match: { field: "fields.channel", op: "equals", value: "payments-oncall" } },

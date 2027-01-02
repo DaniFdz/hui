@@ -53,7 +53,7 @@ export type SessionRecord = {
   thinking?: string;
   /** Fast mode on, for the models that have one (`RuntimeModel.fast`). */
   fast?: boolean;
-  /** Autonomous mode on: the session leads its own task and reports each stop to its chief of staff. */
+  /** Autonomous mode on: the session leads its own task and reports each stop to its Captain. */
   autonomous?: boolean;
   /** How much the session decides on its own; absent on a record that was never given a mode, and on every session
    * that is not Autonomous (`autonomous` is then absent too). */
@@ -79,7 +79,7 @@ export type SessionRecord = {
   archived?: boolean;
   unread?: boolean;
   icon?: string;
-  /** A session created by a chief for one pull request: its prompt carries the PR-lead phase protocol. */
+  /** A session created by a Captain for one pull request: its prompt carries the PR-lead phase protocol. */
   lead?: true;
   /** Other sessions this session watches: they become visible to its sessions_list, sessions_history and sessions_send, so a heartbeat can read and continue them. Only HUI's session tools write this field. */
   watches?: string[];

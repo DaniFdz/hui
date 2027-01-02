@@ -1,5 +1,5 @@
 /**
- * The `## Coordination` prompt section every chief and every Autonomous session carries on each request: one short view
+ * The `## Coordination` prompt section every Captain and every Autonomous session carries on each request: one short view
  * of what its group is doing, what still needs the operator, and which requirement revisions are in flight.
  *
  * Pure on purpose. It reads the snapshot `projection.ts` built and says it in bounded text, so the section can be
@@ -11,11 +11,11 @@ import type { AskKind, CoordinationSessionRow, CoordinationSnapshot } from "../a
 /** The section never grows past this: a long-running group compacts its own status instead of the prompt. */
 export const COORDINATION_BRIEF_LIMIT = 2_048;
 
-/** Whose view this is: a chief sees the whole group, a session sees itself and what applies to it. */
+/** Whose view this is: a Captain sees the whole group, a session sees itself and what applies to it. */
 export type CoordinationBriefContext = {
   group: string;
   sessionId: string;
-  isChief: boolean;
+  isCaptain: boolean;
 };
 
 /** The states a row is shown in, spelled the way the dashboard's columns are. */
@@ -42,7 +42,7 @@ const oneLine = (text: string, maximum: number): string => {
 const needsOperator = (state: string) => state === "open" || state === "answered";
 
 /** One session's row, with what it waits on, who keeps it moving and what it has not applied. `driver` is said only in the
- * chief's lines: a session reading its own row does not need to be told whose it is. */
+ * Captain's lines: a session reading its own row does not need to be told whose it is. */
 function rowLine(row: CoordinationSessionRow, revisions: readonly { seq: number; statement: string }[], driver = false): string {
   const parts = [`- ${STATE_WORD[row.state]}: ${oneLine(row.title, 80)}`];
   if (driver) parts.push(row.driver === "supervisor" ? (row.paused ? "supervisor · paused" : "supervisor") : "you drive it");
@@ -54,8 +54,8 @@ function rowLine(row: CoordinationSessionRow, revisions: readonly { seq: number;
   return parts.join(" · ");
 }
 
-/** The lines a chief reads: every session in its group, then what it must answer, then the revisions in flight. */
-function chiefLines(snapshot: CoordinationSnapshot, group: string): string[] {
+/** The lines a Captain reads: every session in its group, then what it must answer, then the revisions in flight. */
+function captainLines(snapshot: CoordinationSnapshot, group: string): string[] {
   const summary = snapshot.groups.find((each) => each.group === group);
   const lines: string[] = [];
   if (!summary) return ["Your group has no sessions on the board yet."];
@@ -98,14 +98,14 @@ function sessionLines(snapshot: CoordinationSnapshot, group: string, sessionId: 
 }
 
 /**
- * The section, or undefined when there is nothing to say (no group, no row, no chief view). A chief also learns the two
+ * The section, or undefined when there is nothing to say (no group, no row, no Captain view). A Captain also learns the two
  * tools that answer for it; a session learns which revision it owes an acknowledgement for.
  */
 export function coordinationBriefSection(snapshot: CoordinationSnapshot, context: CoordinationBriefContext): string | undefined {
-  const lines = context.isChief ? chiefLines(snapshot, context.group) : sessionLines(snapshot, context.group, context.sessionId);
+  const lines = context.isCaptain ? captainLines(snapshot, context.group) : sessionLines(snapshot, context.group, context.sessionId);
   if (!lines.length) return undefined;
-  const intro = context.isChief
-    ? "You are this group's chief. `read_coordination` reads this again, `answer_ask` answers a card without leaving this chat, and `record_revision` states a change the whole group must follow."
+  const intro = context.isCaptain
+    ? "You are this group's Captain. `read_coordination` reads this again, `answer_ask` answers a card without leaving this chat, and `record_revision` states a change the whole group must follow."
     : "This is your group's shared status, composed again for this request, so a compacted history never loses it.";
   const kept = [intro, ...lines];
   // The cap keeps the section bounded: whole lines go first, the heading always stays.

@@ -5161,10 +5161,11 @@ bot on a worker in a container.
 The owner asked for Lauren Tan's poteto workflow adapted to HUI: the operator
 talks mostly to one coordinator, the coordinator routes work to opinionated
 subagents, and the method lives in skills that load on demand instead of
-filling every conversation. HUI ships it as a **staff pack** (`staff/`) and
+filling every conversation. HUI ships it as a **staff pack** (`staff/`), now the
+Captain pack ([Captains replace Chief of Staff bots](#captains-replace-chief-of-staff-bots-2026-12-23)), and
 seeds it once:
 
-- **One bot, seeded once, idle.** A fresh gateway creates *Chief of Staff*
+- **One bot, seeded once, idle.** A fresh gateway creates the home *Captain*
   with the pack's SOUL.md and skills, and no kickoff turn: it costs nothing
   until it is messaged. HUI records the seed in `staff.json`; deleting the bot
   is the opt-out and HUI never creates another. Its skills live in its own
@@ -5264,6 +5265,11 @@ This changes the plan step of [Autonomous mode drives a session to a draft pull 
 
 ### A custom group's chief is its own bot (2026-11-08)
 
+> Captains replaced these Chief of Staff bots and the manual route is gone: HUI seeds one Captain per group itself
+> ([Captains replace Chief of Staff bots](#captains-replace-chief-of-staff-bots-2026-12-23)). What follows about a group's
+> Captain — its own bot folder, its `group`, its machine, its project directory and the project context file its prompt
+> carries — still holds, and `POST /__hui/staff/chiefs` no longer exists.
+
 The owner creates one custom session group per project and wants the memory, skills and rules of each project kept apart, so **a group's ⋯ menu creates its own Chief of Staff** instead of routing every project through the one seeded bot. `POST /__hui/staff/chiefs` takes the group's label, reads that group from the session-group registry, creates `Chief of Staff · <group>` with the pack's SOUL.md and skills in its own folder, sets the bot's `group`, and puts its chat in that folder: on the group's worker when it names one, this gateway otherwise. The group's project directory is where the sessions the chief creates run, not where the chief's own chat works; the chief's prompt carries the project's context file (the first of `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD` there), read on every request, beside its own folder's — a directory named from the worker's home (`~/work`) is expanded by that worker. A chief needs that directory, so a group that names none gets no new chief: `POST /__hui/staff/chiefs` is a 400 with "This group has no project directory. Set it in the group's New session defaults.", the sentence its sessions refuse with, while a group that already has its chief still answers it, as asking twice does. A group whose directory is cleared after its chief exists refuses `create_session` and `sessions_spawn` with the same sentence rather than place work in the chief's own folder, and what the chief does start lands in the group's directory and on the group's machine. A chief keeps the group's project and machine for its own children and for its prompt; a group is an ordinary bot field, so an ordinary bot filed under one keeps its own directory, machine and prompt. The pack's routes are merged by name. An unknown group is a 400 and creates nothing. Asking again returns that chief (restoring it if archived), so a group never has two. The default seeded chief remains for work with no group.
 
 A group chief's skills are installed at creation and recorded, and every later pack update reaches it the same way as the
@@ -5276,6 +5282,11 @@ the operator's or an older pack's. The operator can edit any of its skills in To
 skill whole and `hui doctor` reports it per chief.
 
 ### New group asks where its sessions run and offers its chief (2026-11-15)
+
+> The checkbox that created a Chief of Staff is gone, as is `POST /__hui/staff/chiefs`: a group created with a working
+> directory has its Captain created in the same request
+> ([Captains replace Chief of Staff bots](#captains-replace-chief-of-staff-bots-2026-12-23)). The New group dialog still
+> collects the group's New session defaults as this record says.
 
 Creating a group used to collect a name and nothing else, so a new group had no project directory until a session or the New session defaults dialog supplied one, and its chief could not be created before that. The owner asked for the group to be configured where it is created. The New group dialog now collects the group's New session defaults with it: **Run on** (this machine or a worker), **Working directory**, **Environment** (**Branch** or **New worktree**) and **Base branch**, and offers **Create a Chief of Staff**. `POST /__hui/session-groups` takes `{ name, cwd?, worker?, workspaceMode?, baseRef? }` and stores them in the same registry write, so a group never exists half configured. The validation is the one `PATCH` uses, and an empty string leaves a default unset. `POST /__hui/staff/chiefs` takes `{ group }` only: the group states the machine and the project, and the chief works in its own folder ([A custom group's chief is its own bot](#a-custom-groups-chief-is-its-own-bot-2026-11-08)). A chief needs a project directory because that is where the sessions it starts run, so the dialog refuses a chief without one and creates nothing, and so does `POST /__hui/staff/chiefs`: a group that names no directory is a 400 with the same sentence, and neither entry point creates a bot. If the group is created and the chief fails, the group stays and its ⋯ menu can create the chief. The ⋯ menu and the New session defaults dialog keep working for groups that already exist.
 
@@ -7009,3 +7020,36 @@ lane failed, and a chat or bot starting to wait for input.
   keeps a dismissed popover away across reloads.
 
 Full contract: [docs/api.md](docs/api.md#get-__huiattention).
+
+### Captains replace Chief of Staff bots (2026-12-23)
+
+The owner wanted one role that owns both the operator's queue of work and the Factory lanes in its group, without a
+second agent to talk to. A **Captain** replaces every Chief of Staff bot, and the staff pack (`staff/`) is the Captain
+pack: `pack.json` names `Captain` (pack version 19), `SOUL.md` introduces it as the operator's Captain, and its skills
+ship `captain-mode` where they shipped `chief-mode`. The pack's routes and every other skill stay. This first change is
+the identity and the lifecycle; the Factory pane's own surface and the Captain's Factory tools come in later changes.
+
+- **Fresh bot records, nothing migrated.** A Captain is a bot whose record carries `captain: true`, written when the bot
+  is created with the title `Captain` or `Captain · <group>` and kept when the operator renames it, as `chief` was
+  before ([A chief is a chief because its record says so](#a-chief-is-a-chief-because-its-record-says-so-2026-12-11)).
+  A record still carrying `chief`, or a title that only marks the old role, is never a Captain: the gateway archives
+  every Chief of Staff bot once at its next start, its chat's session record with it, and keeps its chat, memory, folder
+  and ledger untouched. `hui doctor` reports the ones still active and archives them under `--fix`.
+- **HUI seeds the Captains itself.** A fresh gateway creates one home Captain of no group, and one Captain per custom
+  session group — `Captain · <group>`, in its own bot folder, on the machine the group runs on, with the pack's skills
+  and its coding tools off — for every group that names a project directory, at its start and again whenever the operator
+  creates a group. `staff.json` is version 3 and records the home Captain by `botId` and each group's Captain under
+  `captains`: deleting or archiving a Captain is the opt-out, and HUI never seeds another for it. A group whose machine
+  is a remote worker that is not connected gets no Captain until that worker is, and a gateway that predates Captains
+  keeps its per-bot records and still writes them where a rollback reader looks.
+- **No more manual creation.** `POST /__hui/staff/chiefs`, its browser client and its case in the use-case catalogue are
+  removed: the group's ⋯ menu no longer offers Create Chief of Staff and the New group dialog no longer offers the
+  checkbox that created one. The New session defaults dialog shows the Captain a group has, with the button that opens
+  its chat, and says a group without one gets it from the gateway.
+- **Same job, new name.** `server/bots/captain-title.ts` reads the role, the group a Captain's chat belongs to and the
+  Captain an Autonomous session is handed to; a Captain's prompt carries `hui_captain` (the `## Delegate by default`
+  section) as a Chief of Staff's carried `hui_chief`, and the `## Coordination` brief it reads names it as the group's
+  Captain. `server/bots/chief-title.ts` and `server/sessions/chief-ceiling.ts`, named in the records above, are the
+  former names of those modules. The worker protocol's `bot.section` answer keeps its `chief` field name so a worker of
+  another release still understands its gateway. A Captain's `create_session` ceiling, the group's project directory, its
+  machine and the group's New session defaults are unchanged.

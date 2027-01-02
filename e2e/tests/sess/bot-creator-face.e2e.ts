@@ -1,8 +1,8 @@
 /**
- * A Chief of Staff starts an ordinary session with create_session. No sidebar row carries a bot mark: the group the
+ * A Captain starts an ordinary session with create_session. No sidebar row carries a bot mark: the group the
  * session belongs to draws its chief's own face in the group header, one link per group that opens the chief's chat
  * while the row's title still opens the session; the open session's header shows a "Started by <chief>" chip that leads
- * to the chief's chat too (SESS-081). The chief's own chat draws no Run status pill: it lists what it started in the panel
+ * to the Captain's chat too (SESS-081). The Captain's own chat draws no Run status pill: it lists what it started in the panel
  * beside it, whose Work section draws those sessions in its lanes with the line that says what each asks, and one row
  * opens its session (SESS-082).
  */
@@ -15,8 +15,8 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
 type ListedSession = { id: string; title: string; group: string; status: string };
 
-test("a session a chief started draws its chief in the group header, and its own header keeps the Started by chip", { tags: ["SESS-081"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const chief = await hui.createChief();
+test("a session a Captain started draws its Captain in the group header, and its own header keeps the Started by chip", { tags: ["SESS-081"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const chief = await hui.createCaptain();
   const title = "Started by the chief";
   const listed = async () => (await hui.api<{ groups: Array<{ sessions: ListedSession[] }> }>("GET", "/__hui/sessions"))
     .groups.flatMap((group) => group.sessions);
@@ -73,7 +73,7 @@ test("a session a chief started draws its chief in the group header, and its own
 });
 
 test("a chief's own chat draws no Run status pill, and its panel lists the sessions it started in Work's lanes", { tags: ["SESS-082"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const chief = await hui.createChief();
+  const chief = await hui.createCaptain();
   const live = "Started by the chief, running";
   const asks = "Started by the chief, waiting";
   const rest = "Started by the chief, resting";

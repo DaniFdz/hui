@@ -89,7 +89,7 @@ function harness(options: { sessions?: ToolSession[]; chief?: string[]; asks?: D
       return { ...ask(askId), state: "delivered", answerOptionId: request.optionId };
     },
     session: async (id) => sessions.get(id),
-    isChief: async (id) => chiefs.has(id),
+    isCaptain: async (id) => chiefs.has(id),
     now: () => new Date("2026-05-01T09:00:00.000Z"),
   });
   return { tools, store, answered, snapshot };
@@ -154,9 +154,9 @@ test("a chief's revision is numbered, verbatim, and moves every affected session
   assert.equal((await snapshot()).groups[0]!.revision, 2);
 });
 
-test("a session cannot state a requirement, and a chief cannot name a session outside its group", async () => {
+test("a session cannot state a requirement, and a Captain cannot name a session outside its group", async () => {
   const { tools } = harness();
-  await assert.rejects(tools.recordRevision("s1", { statement: "Mine now" }), /Only a group's chief/u);
+  await assert.rejects(tools.recordRevision("s1", { statement: "Mine now" }), /Only a group's Captain/u);
   await assert.rejects(tools.recordRevision("chief", { statement: "Elsewhere", affectedSessionIds: ["s9"] }), /Not in this group: s9/u);
   await assert.rejects(tools.recordRevision("chief", { statement: "" }), /statement must not be empty/u);
 });

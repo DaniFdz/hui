@@ -335,3 +335,10 @@ test("a bot whose record still carries a VoiceStudio voice shows only its langua
   assert.deepEqual(parseBot({ ...RECORD, voice: { profile: "vp-dani", speed: 1.25, language: "es", live: "juniper" } })?.voice, { language: "es", live: "juniper" });
   assert.equal(parseBot({ ...RECORD, voice: { profile: "vp-dani", speed: 1.25 } })?.voice, undefined);
 });
+
+test("a bot's Captain role survives the browser's parse, so a group header can draw its Captain", () => {
+  const captain = parseBot({ ...RECORD, captain: true }) as BotView;
+  assert.equal(captain.captain, true);
+  const ordinary = parseBot(RECORD) as BotView;
+  assert.equal("captain" in ordinary, false, "an ordinary bot carries no role field");
+});

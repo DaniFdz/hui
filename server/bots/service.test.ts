@@ -603,30 +603,35 @@ test("editing a bot propagates to its chat, its conversation and its memory", as
   await assert.rejects(h.service.update("nobody", { title: "x" }), BotNotFoundError);
 });
 
-test("a chief's role is on its record: a rename keeps it, and a record written before the field still reads as a chief", async (t) => {
+test("a Captain's role is on its record: a rename keeps it, and a record written before the field still reads as a Captain", async (t) => {
   const h = await harness(t);
-  const chief = await h.service.create({ soul: SOUL, name: "Release Chief", title: "Chief of Staff" });
-  assert.equal(chief.chief, true, "the chief title that made it one is written on its record");
-  assert.equal(await h.service.isChief(chief.id), true);
+  const captain = await h.service.create({ soul: SOUL, name: "Release Captain", title: "Captain" });
+  assert.equal(captain.captain, true, "the Captain title that made it one is written on its record");
+  assert.equal(await h.service.isCaptain(captain.id), true);
   const helper = await h.service.create({ soul: SOUL, name: "Release Helper", title: "Release helper" });
-  assert.equal("chief" in helper, false, "a record says nothing unless it is a chief");
-  assert.equal(await h.service.isChief(helper.id), false);
+  assert.equal("captain" in helper, false, "a record says nothing unless it is a Captain");
+  assert.equal(await h.service.isCaptain(helper.id), false);
 
-  await h.service.update(chief.id, { title: "Release helper" });
-  assert.equal((await h.service.get(chief.id)).chief, true, "the record keeps the role");
-  assert.equal(await h.service.isChief(chief.id), true, "so renaming it never takes its delegation away");
+  await h.service.update(captain.id, { title: "Release helper" });
+  assert.equal((await h.service.get(captain.id)).captain, true, "the record keeps the role");
+  assert.equal(await h.service.isCaptain(captain.id), true, "so renaming it never takes its delegation away");
 
   // A record written before the field existed: its title alone answers, until a write or hui doctor --fix adopts it.
-  const older = await h.service.create({ soul: SOUL, name: "Payments Chief", title: "Chief of Staff · Payments" });
+  const older = await h.service.create({ soul: SOUL, name: "Payments Captain", title: "Captain · Payments" });
   await h.registry.update((bots) => ({
     bots: bots.map((bot) => {
       if (bot.id !== older.id) return bot;
-      const { chief: _chief, ...rest } = bot;
+      const { captain: _captain, ...rest } = bot;
       return rest;
     }),
     result: undefined,
   }));
-  assert.equal(await h.service.isChief(older.id), true, "a record written before the field is a chief by its title");
+  assert.equal(await h.service.isCaptain(older.id), true, "a record written before the field is a Captain by its title");
+
+  // A bot a Chief of Staff from before Captains: its legacy record is archived, and nothing reads it as a Captain.
+  const legacy = await h.service.create({ soul: SOUL, name: "Old Chief", title: "Chief of Staff" });
+  assert.equal("captain" in legacy, false, "a Chief of Staff title is not a Captain title");
+  assert.equal(await h.service.isCaptain(legacy.id), false);
 });
 
 test("clearing a bot's model or thinking puts its chat back on what a new chat gets, and keeps no choice", async (t) => {
