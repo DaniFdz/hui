@@ -283,6 +283,15 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "FACTORY-025",
+    title: "Read the Factory's outcome aggregate in the Control Room's Outcomes section",
+    behaviour: "The Control Room draws an Outcomes section below Follow-ups from `GET /__hui/factory/outcomes`: the loop-backs per lane, escalation rate, verify red rate, shepherd rounds, Arena wins and splits, settled stage time and spend over the lanes the ledger retains, then one row per pipeline with its stages' attempts, failed share, loop-backs, time and spend, a rate the ledger cannot compute drawn as an em dash rather than 0%, and every figure narrowed by the project pill. Nothing scrolls sideways on a phone.",
+    spec: ["SPEC.md#behaviour", "docs/api.md#get-__huifactoryoutcomes"],
+    surfaces: ["page:factory", "route:GET /__hui/factory/outcomes"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

@@ -1363,6 +1363,15 @@ pools:
   walks one open follow-up at a time, so **Dismiss** keeps the follow-up it dismissed in its slot — dimmed, its eyebrow
   reading `Dismissed`, its controls resting, the open count dropping — until the operator moves to another follow-up,
   presses Refresh or filters by another project: the card keeps the height it had, and nothing above or below it moves.
+- **Outcomes**, next: the one read-only score of what the retained ledger says the Factory did, read from
+  `GET /__hui/factory/outcomes` (`server/factory/outcomes.ts`), under the heading `Outcomes` with the count `<n> lanes`.
+  It draws the loop-backs per lane, the share of lanes that escalated, verify red rate, shepherd rounds, Arena wins and
+  splits, settled stage time and spend, then one row per pipeline name with its own figures and a line for each of its
+  stages (`<attempts> attempts · <failed share> failed`, followed by the loop-backs, time and spend when each is
+  non-zero). Every figure is what the ledger recorded — never a fresh Usage count and never a model call — so it is
+  over the records the ledger still retains, and a rate with no denominator (a lane that never ran `verify`, a scope
+  with no lane) draws an em dash instead of 0%. Pressing a project pill narrows the section with the rest of the
+  page, and a failed outcome read says why above the aggregate the section still holds.
 - **Archive**, last (drawn only while the ledger holds at least one closed lane): the lanes that were closed, newest
   first by `closedAt` (falling back to `updatedAt`), under the heading `Archive` with the count `<n> closed`. It lists
   every closed lane the ledger holds whatever project pill is pressed — it is the way back to a lane that is gone from
@@ -1387,6 +1396,12 @@ its actions for *Keep it open* and *Close and discard the worktree*, which posts
 shows `Closed <title>.`, the lane's row leaves Finished and it takes its place under **Archive**. A queued lane's Task
 View carries the same **Close lane** control and confirmation: confirming closes it out of the queue, so it never
 starts.
+
+**Measuring outcomes.** Outcomes is the cheap score of what the ledger says the Factory did, read-only and costing no
+model call. There is no standing paid A/B eval loop and no new eval command or schedule: when a `skills/factory-*`
+playbook is edited, `evals/instructions-ablation` stays the manual one-off procedure run before and after it, and
+Outcomes is the figure that says whether that run is worth its spend. A first-class ledger field for Arena outcomes is
+a later change; the aggregate counts the Arena's comparison note labels until one exists.
 
 ### Lane Detail
 
@@ -1551,6 +1566,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/factory/github-actions.ts` | The GitHub writes an answered card's option can name: the lane's pull request from its `pr` artifact, `gh pr ready` and `gh pr merge --squash --delete-branch` through an argument array, and what GitHub reports after the write | 2 |
 | `server/factory/pull-request-url.ts` | The one https GitHub pull request URL shape the Factory accepts — the shepherd watcher's and the GitHub writes' — the `owner/repo#number` label a card or lane note shows for one, and the shepherd purpose prefix | 2 |
 | `server/factory/followups.ts` | Collecting a lane's follow-ups from the manifests and the `suggest_task` store, the cross-lane aggregate, promote, dismiss, assign to a lane and start a lane from one | 2 |
+| `server/factory/outcomes.ts` | The read-only outcome aggregate over the retained ledger: per pipeline and per stage the attempts, failures, loop-backs, settled time and spend, and across lanes the loop-backs per lane, the share of lanes that raised an escalation card, verify red rate, Arena wins and splits read from the comparison note labels, and shepherd rounds; a group filter, and no model, session or usage read | — |
 | `server/factory/draft-spec.ts` | Compiling one session's transcript into a draft spec with the utility model: the bounded prompt over `sessionDigest`, the normalized answer and the typed `DraftSpecError` | 2 |
 | `server/factory/worktrees.ts` | One git checkout per lane on a `factory/` branch, its read-only inspection, removal that refuses work at risk unless forced, with `keepBranch` for a lane that opened no pull request, and the `factory-arena/` candidate-branch prefix with the pure tie between such a branch and its lane that the recovery sweep reads | 2 |
 | `server/agent-tools/factory.ts` | The five Factory tools' gateway dispatch: the `labs.factory` refusal before anything is touched, the argument checks, `factory_dispatch`'s pending draft through the store, and the forward of the four lane tools to the engine's handlers | 2 |
@@ -1611,6 +1627,7 @@ The PR column below is the delivery table's: a route's owner is the PR that land
 | `POST /__hui/factory/chief` | Ensures General Chief's Durable conversation exists and returns its session id | 5 |
 | `GET /__hui/factory/crew` | Agent Crew telemetry: one row per live subagent across the visible lanes | 5 |
 | `GET /__hui/factory/memory/:repo` | A repository's distilled memory file: `{ repo, text, bytes, updatedAt }` | 5 |
+| `GET /__hui/factory/outcomes` | The Factory's outcome aggregate over the retained ledger: the loop-backs per lane, the share of lanes that escalated, verify red rate, shepherd rounds, Arena wins and splits, settled stage time and spend, then one row per pipeline with its stages' counts and rates | — |
 
 - **Wiring.** `server/services.ts` builds `factoryRoutes = createFactoryRoutes({ … })` and `server/hui.ts`
   dispatches it beside the other route modules. `server/routes/order.test.ts` ("each route family answers in today's

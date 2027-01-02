@@ -2,8 +2,9 @@
  * Owns the Software Factory page's state: the Control Room's snapshot (`GET /__hui/factory/state`) and the poll behind
  * it, the project filter, the Archive search over the closed lanes, the selected lane and its detail, answering
  * Decision Inbox cards, the operator's controls on a lane, pending drafts (reviewing one into the confirmation dialog
- * and dismissing one), follow-ups, the Send to Factory flow of an ordinary session, General Chief, the Agent Crew and
- * project memory of the sidebar, and the pipelines, worker pools and worker selection of the settings it reads.
+ * and dismissing one), follow-ups, the outcome aggregate the Control Room's Outcomes section draws, the Send to Factory
+ * flow of an ordinary session, General Chief, the Agent Crew and project memory of the sidebar, and the pipelines,
+ * worker pools and worker selection of the settings it reads.
  *
  * Dormancy. The whole controller is behind two gates: `enabled()` (Settings → Labs holds `labs.factory`) and `shown()`
  * (the Factory page is in front). While either is false, `start`, `refresh` and every action issue no request at all and
@@ -21,7 +22,8 @@
  * read keeps the last snapshot with `stateError` until one succeeds, and still schedules the next poll while the
  * controller stays enabled and shown; a failed worker read keeps the workers last known. `stop()` and
  * `hostDisconnected()` clear the timer and abort the reads in flight, whose rejections are then ignored rather than
- * reported as errors.
+ * reported as errors. The outcome aggregate rides the same rhythm: it is read once per ledger revision, project filter
+ * and loaded flag, so an unchanged poll asks nothing for it and a filter change asks once.
  *
  * Actions. One action at a time per lane (`busyLaneIds`) and per card (`busyDecisionIds`, `answeringIds`), each
  * action's failure kept in `actionError` and its outcome in `actionNotice`. Answering a card whose option names a
@@ -45,7 +47,8 @@ import type { ReactiveController, ReactiveControllerHost } from "lit";
 import {
   answerFactoryDecision, assignFactoryFollowup, closeFactoryLane, closeWorktreeRisk, compileFactoryDraftSpec,
   createFactoryLane, dismissFactoryDraft, dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew,
-  fetchFactoryDraft, fetchFactoryLane, fetchFactoryLaneWorkers, fetchFactoryMemory, fetchFactoryPipelines,
+  fetchFactoryDraft, fetchFactoryLane, fetchFactoryLaneWorkers, fetchFactoryMemory, fetchFactoryOutcomes,
+  fetchFactoryPipelines,
   fetchFactoryState, fetchFactoryWorkerPools, pauseFactoryLane, promoteFactoryFollowup, resumeFactoryLane,
   saveFactoryWorkerPools, selectFactoryWorker, steerFactoryLane, takeoverFactoryLane,
   type FactoryAnswerOptions,
@@ -56,7 +59,7 @@ import type {
   FactoryCloseLaneResponse, FactoryCounts, FactoryCreateLaneRequest, FactoryCrewResponse,
   FactoryDecision, FactoryDecisionActionOutcome, FactoryDecisionAnswerEntry, FactoryDraftResponse, FactoryDraftSummary, FactoryFollowup, FactoryFollowupAssignResponse,
   FactoryFollowupResponse, FactoryLane, FactoryLaneCreateResponse, FactoryLaneResponse, FactoryLaneSteerResponse,
-  FactoryLaneSuggestion, FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryLaneWorker, FactoryPipelineInfo,
+  FactoryLaneSuggestion, FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryLaneWorker, FactoryOutcomesResponse, FactoryPipelineInfo,
   FactoryProjectMemoryResponse,
   FactoryStateResponse, FactoryWorkerPool, FactoryWorkerSelection,
 } from "../api/schema/factory.ts";
@@ -103,6 +106,8 @@ export type FactoryControllerDeps = {
   ensureChief: () => Promise<FactoryChiefResponse>;
   fetchCrew: (signal?: AbortSignal) => Promise<FactoryCrewResponse>;
   fetchMemory: (repo: string, signal?: AbortSignal) => Promise<FactoryProjectMemoryResponse>;
+  /** The outcome aggregate over the ledger the Control Room's Outcomes section draws; `group` narrows it. */
+  fetchOutcomes: (group?: string, signal?: AbortSignal) => Promise<FactoryOutcomesResponse>;
 };
 
 const MESSAGE = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -203,6 +208,9 @@ export class FactoryController implements ReactiveController {
   chiefError = "";
   crew: FactoryCrewResponse | undefined;
   crewError = "";
+  /** The Factory's outcomes over the lanes the ledger retains, as the Control Room's Outcomes section draws them. */
+  outcomes: FactoryOutcomesResponse | undefined;
+  outcomesError = "";
   memory: FactoryProjectMemoryResponse | undefined;
   memoryRepo = "";
   memoryLoading = false;
@@ -273,6 +281,10 @@ export class FactoryController implements ReactiveController {
   #sendFromDraft = false;
   /** Ownership token for the send form: every start or end bumps it so an earlier in-flight call cannot clobber it. */
   #sendToken = 0;
+  /** What the outcome aggregate was last read for (`loaded|revision|group`), so an unchanged poll asks nothing. */
+  #outcomesKey = "";
+  /** Counts outcome reads, so an answer overtaken by a later read is dropped instead of overwriting it. */
+  #outcomesRead = 0;
 
   constructor(
     host: Pick<ReactiveControllerHost, "requestUpdate" | "addController">,
@@ -307,6 +319,7 @@ export class FactoryController implements ReactiveController {
       ensureChief: ensureFactoryChief,
       fetchCrew: fetchFactoryCrew,
       fetchMemory: fetchFactoryMemory,
+      fetchOutcomes: fetchFactoryOutcomes,
       ...deps,
     };
     host.addController(this);
@@ -348,6 +361,9 @@ export class FactoryController implements ReactiveController {
     this.#workersAbort = undefined;
     this.#workersInFlight = undefined;
     this.#pendingState = undefined;
+    // An outcome read aborted by the stop is no read at all: the next start asks for the aggregate again instead of
+    // treating the key the aborted read claimed as this ledger revision's answer.
+    this.#outcomesKey = "";
     this.laneLoading = false;
     this.memoryLoading = false;
   }
@@ -357,6 +373,8 @@ export class FactoryController implements ReactiveController {
     this.groupFilter = group;
     this.followupDismissedId = "";
     this.#host.requestUpdate();
+    // The Outcomes section narrows with the filter now instead of on the next poll.
+    this.#readOutcomes();
   };
 
   /** The Archive section's search box: the query is the view's own state and nothing is fetched for it. */
@@ -1213,6 +1231,9 @@ export class FactoryController implements ReactiveController {
       this.#host.requestUpdate();
       this.#scrollToFocusedDraft();
     }
+    // The outcome aggregate follows the ledger's revision, the project filter and whether a snapshot arrived yet, so
+    // an unchanged poll asks nothing for it.
+    this.#readOutcomes();
     if (!this.selectedLaneId || !this.active) return;
     // A lane in front is read again when the ledger revision moved, and only then.
     if (revisionMoved) void this.#readLane(this.selectedLaneId);
@@ -1224,6 +1245,35 @@ export class FactoryController implements ReactiveController {
     }
     // A worker a leader spawns moves no revision, so the worker sessions are read on every poll beside the snapshot.
     void this.#readLaneWorkers(this.selectedLaneId);
+  }
+
+  /**
+   * Reads the Factory's outcome aggregate once per ledger revision, project filter and loaded flag: a poll that
+   * answered the same three asks nothing, and the answer of a read a later one overtook is dropped rather than
+   * overwriting the newer figures. A failed read leaves the key unset and its error beside the last aggregate, so the
+   * next poll asks again rather than passing the failure off as current figures.
+   */
+  #readOutcomes(): void {
+    if (!this.active) return;
+    const key = `${this.stateLoaded ? "1" : "0"}${this.revision}\u0000${this.groupFilter}`;
+    if (key === this.#outcomesKey) return;
+    this.#outcomesKey = key;
+    const read = ++this.#outcomesRead;
+    const signal = this.#abort.signal;
+    const group = this.groupFilter === "" ? undefined : this.groupFilter;
+    void this.#deps.fetchOutcomes(group, signal).then((outcomes) => {
+      if (signal.aborted || read !== this.#outcomesRead) return;
+      this.outcomes = outcomes;
+      this.outcomesError = "";
+      this.#host.requestUpdate();
+    }, (error: unknown) => {
+      if (aborted(signal, error) || read !== this.#outcomesRead) return;
+      this.#outcomesKey = "";
+      const failure = MESSAGE(error);
+      if (failure === this.outcomesError) return;
+      this.outcomesError = failure;
+      this.#host.requestUpdate();
+    });
   }
 
   /**

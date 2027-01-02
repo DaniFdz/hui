@@ -2,8 +2,8 @@
  * Browser client for the Software Factory's `/__hui/factory/*` routes (owned by `server/routes/factory.ts`; the contract
  * is in `docs/api.md`, "Software Factory"): the Control Room's state snapshot (including pending drafts), lanes and the
  * operator's controls on one lane, the Decision Inbox and answering a card, draft specs and reading or dismissing a
- * draft, follow-ups, pipelines, worker pools and worker selection, General Chief's conversation, Agent Crew telemetry
- * and a repository's distilled memory.
+ * draft, follow-ups, the outcome aggregate, pipelines, worker pools and worker selection, General Chief's conversation,
+ * Agent Crew telemetry and a repository's distilled memory.
  *
  * Every payload type is the generated `schema/factory.ts`, so this module declares no shape of its own. A read takes the
  * caller's `AbortSignal` as its third argument to `fetchJson`, which cancels the read without replacing the header
@@ -35,6 +35,7 @@ import type {
   FactoryLaneTakeoverRequest,
   FactoryLaneTakeoverResponse,
   FactoryLaneWorkersResponse,
+  FactoryOutcomesResponse,
   FactoryPipelineListResponse,
   FactoryProjectMemoryResponse,
   FactorySelectWorkerRequest,
@@ -273,6 +274,12 @@ export function dismissFactoryDraft(id: string): Promise<FactoryDraftResponse> {
 export function fetchFactoryFollowups(group?: string, signal?: AbortSignal): Promise<FactoryFollowupListResponse> {
   const query = group?.trim() ? `?${new URLSearchParams({ group: group.trim() })}` : "";
   return fetchJson<FactoryFollowupListResponse>(`${FACTORY_URL}/followups${query}`, undefined, signal);
+}
+
+/** The Factory's outcome aggregate over the lanes the ledger retains; `group` narrows it to one session group. */
+export function fetchFactoryOutcomes(group?: string, signal?: AbortSignal): Promise<FactoryOutcomesResponse> {
+  const query = group?.trim() ? `?${new URLSearchParams({ group: group.trim() })}` : "";
+  return fetchJson<FactoryOutcomesResponse>(`${FACTORY_URL}/outcomes${query}`, undefined, signal);
 }
 
 /** Settles one follow-up as promoted; promoting an already promoted one answers the recorded promotion. */

@@ -1,6 +1,6 @@
 /** Published payloads of the Software Factory: the pipelines a lane runs, the worker pools that pick the machine a
  * lane runs on, the lanes and their decisions, the node manifests and Leader verdicts a lane records, the follow-ups
- * its nodes leave, and the worktree guards around closing one. The store that keeps them is `server/factory/`; the
+ * its nodes leave, the outcome aggregate over the retained ledger, and the worktree guards around closing one. The store that keeps them is `server/factory/`; the
  * routes are `server/routes/factory.ts`. The browser reads the state without a lane's prompt or stage runs, so a
  * long-running factory's snapshot stays small. */
 import { Type, type Static } from "typebox";
@@ -948,6 +948,66 @@ export const FactoryFollowupAssignResponse = Type.Object({
 }, { $id: "FactoryFollowupAssignResponse" });
 export type FactoryFollowupAssignResponse = Static<typeof FactoryFollowupAssignResponse>;
 
+/** One stage's outcome in the Factory's aggregate: the attempts it ran, how they settled, the loop-backs it took and
+ * the time and spend attributed to it. */
+export const FactoryOutcomeStage = Type.Object({
+  stageId: Type.String(),
+  attempts: Type.Number(),
+  passed: Type.Number(),
+  failed: Type.Number(),
+  /** `failed` over `passed + failed`; absent while the stage has no settled attempt. */
+  failedRate: Type.Optional(Type.Number()),
+  loopBacks: Type.Number(),
+  timeMs: Type.Number(),
+  costUsd: Type.Number(),
+}, { $id: "FactoryOutcomeStage" });
+export type FactoryOutcomeStage = Static<typeof FactoryOutcomeStage>;
+
+/** One pipeline's outcomes across the lanes the ledger retains that ran it, with one row per stage. */
+export const FactoryOutcomePipeline = Type.Object({
+  pipeline: Type.String(),
+  lanes: Type.Number(),
+  loopBacks: Type.Number(),
+  loopBacksPerLane: Type.Optional(Type.Number()),
+  /** Escalation cards these lanes raised, and how many of them raised at least one. */
+  escalations: Type.Number(),
+  escalatedLanes: Type.Number(),
+  /** `escalatedLanes` over `lanes`; absent when there are no lanes. */
+  escalationRate: Type.Optional(Type.Number()),
+  verifyAttempts: Type.Number(),
+  verifyFailed: Type.Number(),
+  verifyRedRate: Type.Optional(Type.Number()),
+  shepherdRounds: Type.Number(),
+  arenaWinners: Type.Number(),
+  arenaSplits: Type.Number(),
+  timeMs: Type.Number(),
+  costUsd: Type.Number(),
+  stages: Type.Array(FactoryOutcomeStage),
+}, { $id: "FactoryOutcomePipeline" });
+export type FactoryOutcomePipeline = Static<typeof FactoryOutcomePipeline>;
+
+/** The Factory's outcome aggregate over the lanes the ledger retains: loop-backs per lane, the share of lanes that
+ * escalated, verify red rate, Arena outcomes, shepherd rounds, time and spend, then one row per pipeline. A rate whose
+ * denominator is empty is absent rather than zero. */
+export const FactoryOutcomesResponse = Type.Object({
+  lanes: Type.Number(),
+  loopBacks: Type.Number(),
+  loopBacksPerLane: Type.Optional(Type.Number()),
+  escalations: Type.Number(),
+  escalatedLanes: Type.Number(),
+  escalationRate: Type.Optional(Type.Number()),
+  verifyAttempts: Type.Number(),
+  verifyFailed: Type.Number(),
+  verifyRedRate: Type.Optional(Type.Number()),
+  shepherdRounds: Type.Number(),
+  arenaWinners: Type.Number(),
+  arenaSplits: Type.Number(),
+  timeMs: Type.Number(),
+  costUsd: Type.Number(),
+  pipelines: Type.Array(FactoryOutcomePipeline),
+}, { $id: "FactoryOutcomesResponse" });
+export type FactoryOutcomesResponse = Static<typeof FactoryOutcomesResponse>;
+
 /** One repository's distilled project memory, as `GET /__hui/factory/memory/:repo` answers it: the whole Markdown
  * file and its badge. */
 export const FactoryProjectMemoryResponse = Type.Object({
@@ -1104,6 +1164,7 @@ export const routeSchemas = [
   { method: "GET", path: "/__hui/factory/drafts/:id", response: FactoryDraftResponse },
   { method: "POST", path: "/__hui/factory/drafts/:id/dismiss", response: FactoryDraftResponse },
   { method: "GET", path: "/__hui/factory/followups", response: FactoryFollowupListResponse },
+  { method: "GET", path: "/__hui/factory/outcomes", response: FactoryOutcomesResponse },
   { method: "POST", path: "/__hui/factory/followups/:id/promote", response: FactoryFollowupResponse },
   { method: "POST", path: "/__hui/factory/followups/:id/dismiss", response: FactoryFollowupResponse },
   { method: "POST", path: "/__hui/factory/followups/:id/assign", request: FactoryAssignFollowupRequest, response: FactoryFollowupAssignResponse },

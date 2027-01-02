@@ -1,8 +1,9 @@
 /**
  * The reworked Software Factory page: full-width Control Room with Pending drafts above five sections — Decisions
  * (the questionnaire-backed Decisions card), Agent Lanes (the lanes in hand on a live 30m task timeline with "+ New Agent Lane" inside its header
- * and total spend per lane), Finished (the lanes that ended and await a close) and Follow-ups (always-expanded
- * arrow-navigated card), then the Archive of the lanes already closed, searched by title, group and pipeline — plus a
+ * and total spend per lane), Finished (the lanes that ended and await a close), Follow-ups (always-expanded
+ * arrow-navigated card) and Outcomes (the ledger's outcome aggregate, per pipeline and stage), then the Archive of the
+ * lanes already closed, searched by title, group and pipeline — plus a
  * bottom-right floating Chief of Staff chat bubble/popover, a New Session-style "New Agent Lane" prompt modal (with
  * dictation & file/screenshot attachments), the one Close lane confirmation, and the reworked Task View
  * (`/factory?lane=<id>`).
@@ -20,6 +21,7 @@ import type {
   FactoryLane,
   FactoryLaneSummary,
   FactoryLaneWorker,
+  FactoryOutcomesResponse,
 } from "../api/schema/factory.ts";
 import type { PickerOption } from "../lib/picker-options.ts";
 import { archivedLanes, filterFactoryDecisions, filterFactoryDrafts, filterFactoryFinishedLanes, filterFactoryFollowups, filterFactoryLanes, factoryGroupPills } from "../lib/factory/control-room.ts";
@@ -30,6 +32,7 @@ import { renderPendingDrafts } from "./factory-drafts.ts";
 import { renderFactoryInbox } from "./factory-inbox.ts";
 import { renderFactoryArchive, renderFactoryFinished, renderFactoryFollowups, renderFactoryLanes } from "./factory-lanes.ts";
 import { renderFactoryLaneDetail } from "./factory-detail.ts";
+import { renderFactoryOutcomes } from "./factory-outcomes.ts";
 import { renderFactoryChiefWidget } from "./factory-sidebar.ts";
 import type { NewLaneGroupInfo, NewLanePrefill } from "../components/factory-new-lane-dialog.ts";
 import type { FactoryCloseDialogState } from "../components/factory-close-dialog.ts";
@@ -53,6 +56,9 @@ export type FactoryProps = {
   followupDismissedId: string;
   followupCopiedId: string;
   jiraConfigured: boolean;
+  /** The outcome aggregate over the lanes the ledger retains, and why the last read failed when one did. */
+  outcomes: FactoryOutcomesResponse | undefined;
+  outcomesError: string;
   drafts: readonly FactoryDraftSummary[];
   stateLoaded: boolean;
   stateError: string;
@@ -240,6 +246,7 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
         onOpenLane: (id) => props.onOpenLane(id),
       },
     })}
+    ${renderFactoryOutcomes({ outcomes: props.outcomes, error: props.outcomesError })}
     ${renderFactoryArchive({
       lanes: archived,
       query: props.archiveQuery,

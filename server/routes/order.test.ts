@@ -178,6 +178,8 @@ const CASES: Case[] = [
   ["POST /__hui/factory/drafts/missing/dismiss", 404, ["code", "error"], true],
   ["GET /__hui/factory/followups", 200, ["followups"], false],
   ["GET /__hui/factory/followups?group=missing", 200, ["followups"], false],
+  ["GET /__hui/factory/outcomes", 200, ["arenaSplits", "arenaWinners", "costUsd", "escalatedLanes", "escalations", "lanes", "loopBacks", "pipelines", "shepherdRounds", "timeMs", "verifyAttempts", "verifyFailed"], false],
+  ["GET /__hui/factory/outcomes?group=missing", 200, ["arenaSplits", "arenaWinners", "costUsd", "escalatedLanes", "escalations", "lanes", "loopBacks", "pipelines", "shepherdRounds", "timeMs", "verifyAttempts", "verifyFailed"], false],
   ["POST /__hui/factory/followups/missing/promote", 404, ["code", "error"], true],
   ["POST /__hui/factory/followups/missing/dismiss", 404, ["code", "error"], true],
   ["POST /__hui/factory/followups/missing/assign", 404, ["code", "error"], true],

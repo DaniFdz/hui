@@ -7,7 +7,7 @@ import {
   answerFactoryDecision, assignFactoryFollowup, closeFactoryLane, closeWorktreeRisk, compileFactoryDraftSpec,
   createFactoryLane, dismissFactoryDraft, dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew,
   fetchFactoryDecisions, fetchFactoryDraft, fetchFactoryFollowups, fetchFactoryLane, fetchFactoryLaneWorkers,
-  fetchFactoryLanes, fetchFactoryMemory, fetchFactoryPipelines, fetchFactoryState, fetchFactoryWorkerPools,
+  fetchFactoryLanes, fetchFactoryMemory, fetchFactoryOutcomes, fetchFactoryPipelines, fetchFactoryState, fetchFactoryWorkerPools,
   pauseFactoryLane, promoteFactoryFollowup, resumeFactoryLane, saveFactoryWorkerPools, selectFactoryWorker,
   steerFactoryLane, takeoverFactoryLane,
 } from "./factory.ts";
@@ -61,6 +61,8 @@ test("every read asks its own route with GET and hands the caller's signal to th
   await fetchFactoryDraft("draft 1", signal);
   await fetchFactoryFollowups(undefined, signal);
   await fetchFactoryFollowups("proj one", signal);
+  await fetchFactoryOutcomes(undefined, signal);
+  await fetchFactoryOutcomes("proj one", signal);
   await fetchFactoryPipelines({}, signal);
   await fetchFactoryPipelines({ cwd: "/repo", group: "proj" }, signal);
   await fetchFactoryWorkerPools(signal);
@@ -76,6 +78,8 @@ test("every read asks its own route with GET and hands the caller's signal to th
     "/__hui/factory/drafts/draft%201",
     "/__hui/factory/followups",
     "/__hui/factory/followups?group=proj+one",
+    "/__hui/factory/outcomes",
+    "/__hui/factory/outcomes?group=proj+one",
     "/__hui/factory/pipelines",
     "/__hui/factory/pipelines?cwd=%2Frepo&group=proj",
     "/__hui/factory/worker-pools",

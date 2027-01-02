@@ -4686,6 +4686,8 @@ export class HuiApp extends HuiElement {
       followupDismissedId: factory.followupDismissedId,
       followupCopiedId: factory.followupCopiedId,
       jiraConfigured: this.suggestions.jiraConfigured === true,
+      outcomes: factory.outcomes,
+      outcomesError: factory.outcomesError,
       drafts: factory.drafts,
       stateLoaded: factory.stateLoaded,
       stateError: factory.stateError,
