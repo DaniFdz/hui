@@ -128,7 +128,7 @@ lane's leader model owns only what needs a model.
 | Every file written under `FACTORY_DIR` | Driving `verify` and scoping `review` |
 | Recovery of every run across a gateway restart, including removing leftover Arena candidate checkouts tied to a lane | Escalating a tier-3 decision in the operator's words |
 | Worktree creation, keeping, cleanup and the Arena's candidate checkouts | Nothing else: no state, no money, no cleanup |
-| The GitHub write an answered card's option names: marking the lane's draft pull request ready, or merging it | |
+| Reading the lane's pull request back after an answered card (`gh pr view`), and settling a lane GitHub already reports merged | |
 | Stall detection, the quiet-budget watchdogs and their one nudge, including a shepherd-stage turn that ended with only its watcher running | |
 
 ### What the gateway enforces
@@ -209,7 +209,7 @@ lane's leader model owns only what needs a model.
   (or escalation wake) to be judged with the answer appended; when the worker is still at work, the message tells the
   leader to wait for it with the answer appended; otherwise the stage brief carries the answer. The leader's own
   advance, loop-back or escalation stays refused while its card is open.
-- **A card's answer can do the GitHub step.** An option may carry `action: "mark-ready"` or `action: "merge"` — no other value is accepted — and answering it makes the gateway perform that write on the lane's pull request (`server/factory/github-actions.ts`). The pull request is the lane's newest `pr` artifact whose href is an https GitHub pull request URL. One run reads it (`gh pr view --json state,isDraft`), flips a draft ready (`gh pr ready`) and, for `merge`, runs `gh pr merge --squash --delete-branch`, then reads it back: only a `MERGED` answer counts as merged, and a `CLOSED` pull request is refused rather than reopened. `gh` runs through `execFile` with an argument array and `HUI_GITHUB_CLI` (else `gh`), never a shell. The answer is recorded **before** the write, so a refused write never loses the operator's decision: the response carries `action` (`ok`, `prUrl`, `pullRequest`, `state`, `draft`, `merged`, or `error`) and a lane note records what happened; the lane resumes as usual, except that a merge which went through settles the lane at once through the same guarded merged cleanup the shepherd watcher hook runs — no stage brief is sent, and the answer carries `delivery: { delivered: false, sessionId?, error }` (and a lane note says the same) telling whether the gateway closed the lane and removed its checkout, or that the lane stayed open on the `Merged lane worktree has work to lose` card and why. A pull request merged on GitHub still closes its lane when its shepherd watcher reports the merge; the leader's next brief for a decision says what the gateway did with the answer — merged, marked ready, or GitHub refused with GitHub's own words. The lane itself never runs `gh pr ready` or `gh pr merge`, and no card asks the operator to click on GitHub: answering the option is the click.
+- **A card's answer hands the lane the GitHub step.** An option may carry `action: "mark-ready"` or `action: "merge"` — no other value is accepted — and answering it records the operator's approval of that step. The gateway writes nothing to GitHub: the merge procedure is repository policy it cannot know (a merge commit or a rebase instead of a squash, required checks, branch protection, a merge queue such as bors, a release branch), so the approval is delivered as an instruction the lane's agent performs with the repository's own documented procedure — it reads the repository's `AGENTS.md`, `CONTRIBUTING.md` or a repo-provided skill, checks the head commit and the required checks, runs whatever the repository asks for, and reports what GitHub answered. The pull request is the lane's newest `pr` artifact whose href is an https GitHub pull request URL. What is left to the gateway is deterministic: the answer is recorded first, then the lane's pull request is read back once (`gh pr view --json state,isDraft` through `execFile` with an argument array and `HUI_GITHUB_CLI`, else `gh`, never a shell; `server/factory/github-actions.ts` owns that read and nothing else), so the response's `action` (`ok`, `prUrl`, `pullRequest`, `state`, `draft`, `merged`, or `error` when the read failed) and a lane note say what GitHub reports now, and the leader's brief for the decision carries the instruction with that state. The lane resumes as usual; a pull request GitHub **already** reports `MERGED` settles the lane at once through the same guarded merged cleanup the shepherd watcher hook runs — no stage brief is sent, and the answer carries `delivery: { delivered: false, sessionId?, error }` (and a lane note says the same) telling whether the gateway closed the lane and removed its checkout, or that the lane stayed open on the `Merged lane worktree has work to lose` card and why. A pull request merged by the lane's agent closes its lane when the shepherd watcher reports the merge or when a later answer reads it `MERGED`. A read that reports `CLOSED` hands nothing over: the lane note and the leader's brief say there is nothing to merge or mark ready, and the lane stays open. No card asks the operator to click on GitHub: answering the option is the approval, and the lane performs the rest.
 - **Stalls.** `server/factory/settle-guard.ts` owns the event-driven settle guard and its safety net, with
   `FACTORY_IDLE_BUDGET_MS` (15 minutes) and `FACTORY_SAFETY_NET_MS` (2 hours), swept every 5 minutes. A
   running node worker whose session has produced no runtime event for the idle budget wakes its Lane Leader
@@ -653,7 +653,7 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   It blocks only on defects, regressions, security, spec misses and `AGENTS.md` violations; everything else is
   a nit the leader may promote to a follow-up or a PR note. There is no model-family rule: the node runs on the
   YAML's `route:` or its pinned `model:`, and the operator's per-node Factory settings override either for that node.
-- **`pr` opens a draft, always.** The operator decides ready-for-review and merge, and their approval is the card's approving option, which names the GitHub action the gateway runs on that draft (`mark-ready` or `merge` — see *A card's answer can do the GitHub step*). Every pass creates or
+- **`pr` opens a draft, always.** The operator decides ready-for-review and merge, and their approval is the card's approving option, which names the GitHub step the lane's agent then performs on that draft (`mark-ready` or `merge` — see *A card's answer hands the lane the GitHub step*). Every pass creates or
   updates the description from the repo's pull request template plus Factory's evidence — what changed, why,
   which checks ran — and attaches the screenshots with `gh pr edit --attach`, which appends the attachment to
   the body and never commits it to the branch (the installed `gh` 2.106.0 supports `--attach <file>[#alt]`).
@@ -707,10 +707,12 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   It handles
   mechanical work itself — a rebase, a retry — and everything else goes to the leader, which decides whether shepherd
   answers, resolves a comment, or a worker acts first. It escalates to the operator for a merge, design pushback or
-  repeated failure, and its merge card's approving option carries `action: "merge"` so the operator's answer marks
-  the draft ready, merges it and settles the lane at once through the guarded merged cleanup; a lane whose checkout
-  has work to lose stays open on the `Merged lane worktree has work to lose` card, whose `force` option removes the
-  checkout and its branch anyway. The lane ends only when the PR is merged.
+  repeated failure, and its merge card's approving option carries `action: "merge"` so the operator's answer approves
+  the merge and hands it back to the lane, which performs it with the repository's own documented procedure; a pull
+  request GitHub already reports merged, or one its watcher reports merged, settles the lane at once through the
+  guarded merged cleanup, and a lane whose checkout has work to lose stays open on the `Merged lane worktree has work
+  to lose` card, whose `force` option removes the checkout and its branch anyway. The lane ends only when the PR is
+  merged.
 - **Custom nodes are wired the same way.** YAML declares `id`, `skill`, `route`, `loop_to`, `max_retries`,
   `silent`, `artifacts` and `reads`; `SKILL.md` holds the behaviour; the node writes the same `report.md` +
   `state.yaml`.
@@ -718,9 +720,10 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
 `shepherd` is the customizable stage. Four different seams change it, and none is a partial pipeline edit: a
 repo's own `.hui/factory.yaml` removes or adds nodes in a full document of its own; a skill folder replaces one
 node's brief; a repo's `.hui/factory/runbooks/` adds a runbook; a group binds a pipeline name only. **A lane
-merges only on the operator's answer.** Merging is the operator's decision: the lane never marks a pull request
-ready or merges it on its own, and the operator's one click on the approving option is what does it — the gateway
-runs the GitHub write and the pipeline ends with a merged lane.
+merges only after the operator's answer.** Merging is the operator's decision: the lane never marks a pull request
+ready or merges it before the operator has approved it, and their answer to the approving option hands the lane the
+step, which it performs with the repository's own documented procedure; the lane's watcher settles it once GitHub
+reports the merge.
 
 ### Where the node playbooks live
 
@@ -1016,7 +1019,8 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
   never fetches a third-party image or video. Arena candidates keep their metric table, diff size and open risk on the
   option.
 - **The recommended option**, first, with the one sentence why. An option that carries `action: "mark-ready"` or
-  `action: "merge"` performs that write on the lane's pull request when it is answered; its own label and
+  `action: "merge"` names the GitHub step answering it approves — the lane's agent performs it with the
+  repository's own documented procedure (see *A card's answer hands the lane the GitHub step*); its own label and
   description say so.
 
 ### Ordering, answering and resuming
@@ -1050,7 +1054,7 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
 - **Ending a lane stops its shepherd watcher.** Closing, aborting or completing a lane stops and dismisses its
   shepherd watcher; a watcher that cannot be dismissed never fails the ending and is recorded as a `Shepherd watcher
   left running` lane note naming the pull request and why.
-- **A stale GitHub-action card is withdrawn, not left to answer.** When a pull request closes without merging or
+- **A stale approval card is withdrawn, not left to answer.** When a pull request closes without merging or
   changes in a way its shepherd watcher reports, the gateway withdraws the lane's open cards whose options carry
   `action: "merge"` or `action: "mark-ready"` through `supersedePullRequestCards`, emitting `decision.dismissed` for
   each before the leader's wake and recording `Merge card withdrawn` for the cards it dropped. Open stall, budget,
@@ -1063,15 +1067,16 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
   page hides or is torn down (`pagehide`, or `visibilitychange` to hidden, as a locked phone or a closed tab gives it),
   with a `keepalive` request that needs no build preflight, and on unmount as before. A body past the browser's
   keepalive budget takes the ordinary request instead.
-- **A card's GitHub action runs once, on the first answer.** An option carrying `action: "mark-ready"` or
-  `action: "merge"` runs that write on the lane's pull request after the answer is recorded, and the answer carries
-  what GitHub said (`action`). A resend of an already-recorded answer performs nothing twice, the Control Room's one
-  action banner says whether the pull request was marked ready or merged, or why GitHub refused it, and the lane keeps
-  the outcome as a note. A merge the gateway itself performed settles the lane at once through the same guarded
+- **A card's GitHub step is handed over once, on the first answer.** An option carrying `action: "mark-ready"` or
+  `action: "merge"` records the operator's approval of that step and the gateway hands it to the lane's agent,
+  which performs it with the repository's own procedure; the answer carries what GitHub reports for the pull request
+  (`action`) and why it could not be read. A resend of an already-recorded answer hands nothing over twice, the
+  Control Room's one action banner says the merge or ready-for-review step is the lane's and what GitHub reports, or
+  why GitHub could not be read, and the lane keeps the approval as a note. A pull request GitHub already reports merged
+  settles the lane at once through the same guarded
   merged cleanup the watcher hook runs: no stage brief is sent, and the answer's `delivery` (`delivered: false`) and
   its lane note say whether the lane and its checkout closed, or that it stayed open on the `Merged lane worktree has
-  work to lose` card and why. The leader's next brief for a decision says what the gateway did with the answer —
-  merged, marked ready, or GitHub refused with GitHub's own words.
+  work to lose` card and why. The leader's next brief for a decision carries the instruction with that state.
 
 ### Distinct from the Dashboard's coordination board
 
@@ -1318,7 +1323,7 @@ pools:
     `riskAcknowledged(risk, acknowledged)` decides what the operator's acknowledgement covers, and the lane
     raises a tier-3 card instead of removing anything. The merged cleanup refuses acknowledged risks outright
     (`parseWorktreeRemoval` in `server/routes/worktrees.ts`), and Factory takes the same stance: automatic
-    cleanup never takes an unacknowledged risk. A merge the gateway itself performs on an answered card settles
+    cleanup never takes an unacknowledged risk. A pull request the read finds already merged on an answered card settles
     the lane at once through this same guarded merged cleanup instead of waiting for its watcher; a risk it
     refuses keeps the lane open on the `Merged lane worktree has work to lose` card, whose `force` option removes
     the checkout and its branch anyway and whose `keep` leaves them.
@@ -1563,8 +1568,8 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/factory/leader.ts` | The Lane Leader's prompt and prompt sections, the staff pack's `delegate` and `verify` playbooks, each node attempt's brief (including the `Existing pull request:` line a repeated `pr` pass carries and the `Model:` line a model-pinned stage prints), the layered node-skill reader (`FACTORY_DIR/pipelines/skills/`, the repository's `.hui/factory/skills/`, the bundled `skills/`), the per-node route override (`resolveNodeRoute`) and pinned model (`resolveNodeModel`), and the refusal vocabulary of the validated tools | 2 |
 | `server/factory/arena.ts` | Tier 2: the gateway's candidate checkouts off the lane's `HEAD`, each candidate's model assigned from its stage's `routes`, `route` or `model:` (and the route's model resolved from Settings), retrying a failed candidate in a fresh checkout from the same base at most twice (never a timeout, and re-reading the lane before every retry), waiting for a candidate conversation to settle and committing each finished candidate's work, the hidden rubric, the blind joint judge that grades every finished candidate in one call — the redacted diff against the base, the checks recorded from each candidate's transcript and its hand-back, labelled A/B/C, with the identifying strings the request knows replaced by `[redacted]` as exact whole-word case-sensitive matches — the same floor on every criterion a failed read, judge or answer gives every candidate (a split when two or more finished candidates tie on it, a sole finished candidate still landing as the winner), comparing only finished candidates with the failed candidates named in the reason, the proof a split card carries (each candidate's route and model included), and removing the candidate checkouts when it settles | 2 |
 | `server/factory/shepherd.ts` | The `shepherd` glue: the generated `/bin/sh` poll command (exit 0 merges, exit 1 closes, exit 3 reports a one-line change needing attention after a fresh readable baseline, or on the first readable poll with `reportInitial`, an unreadable answer never ends it), one detached HUI watcher per pull request re-armed when found dead, re-armed after one change wake, and replaced when recorded with an older command or when a non-running current watcher switches variant, dismissing it when the lane ends, and what a merge or a close does to the lane | 2 |
-| `server/factory/github-actions.ts` | The GitHub writes an answered card's option can name: the lane's pull request from its `pr` artifact, `gh pr ready` and `gh pr merge --squash --delete-branch` through an argument array, and what GitHub reports after the write | 2 |
-| `server/factory/pull-request-url.ts` | The one https GitHub pull request URL shape the Factory accepts — the shepherd watcher's and the GitHub writes' — the `owner/repo#number` label a card or lane note shows for one, and the shepherd purpose prefix | 2 |
+| `server/factory/github-actions.ts` | The read of the lane's pull request an answered card's GitHub step makes: the pull request from its `pr` artifact and one `gh pr view --json state,isDraft` through an argument array — nothing is ever written to GitHub | 2 |
+| `server/factory/pull-request-url.ts` | The one https GitHub pull request URL shape the Factory accepts — the shepherd watcher's and the answered card's read — the `owner/repo#number` label a card or lane note shows for one, and the shepherd purpose prefix | 2 |
 | `server/factory/followups.ts` | Collecting a lane's follow-ups from the manifests and the `suggest_task` store, the cross-lane aggregate, promote, dismiss, assign to a lane and start a lane from one | 2 |
 | `server/factory/outcomes.ts` | The read-only outcome aggregate over the retained ledger: per pipeline and per stage the attempts, failures, loop-backs, settled time and spend, and across lanes the loop-backs per lane, the share of lanes that raised an escalation card, verify red rate, Arena wins and splits read from the comparison note labels, and shepherd rounds; a group filter, and no model, session or usage read | — |
 | `server/factory/draft-spec.ts` | Compiling one session's transcript into a draft spec with the utility model: the bounded prompt over `sessionDigest`, the normalized answer and the typed `DraftSpecError` | 2 |

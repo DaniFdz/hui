@@ -97,6 +97,8 @@ export type FactoryProps = {
   busyDecisionIds: ReadonlySet<string>;
   busyFollowupIds: ReadonlySet<string>;
   busyDraftIds: ReadonlySet<string>;
+  /** The page's one action message: what an answered card's GitHub step is now — the lane performs it and this is
+   * what GitHub reports for the pull request — or why an action or a GitHub read failed. */
   actionError: string;
   actionNotice: string;
   /** The lane the Close lane confirmation names, and what the worktree guard refused it for, or nothing when closed. */

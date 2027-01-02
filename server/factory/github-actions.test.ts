@@ -1,45 +1,35 @@
-/** The Factory's GitHub write actions: the pull request a lane's artifacts name, and what `mark-ready` and `merge` run
- * against a fake `gh` — the exact argument arrays, the read-back that decides whether a merge happened, and every
- * refusal reported as one clipped line instead of a throw. */
+/** The Factory's GitHub read: the pull request a lane's artifacts name, and what `gh pr view` reports for it against
+ * a fake `gh` — the exact argument array, the states a pull request can answer, and every failure reported as one
+ * clipped line instead of a throw. The gateway never writes to GitHub for a card: a pull request that is a draft,
+ * ready, merged or closed is only ever read, so no `gh pr ready` or `gh pr merge` may run. */
 import assert from "node:assert/strict";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "vitest";
 
-import { createGitHubPullRequestActions, ghFailureLine, lanePullRequestUrl } from "./github-actions.ts";
+import { createGitHubPullRequestObserver, ghFailureLine, lanePullRequestUrl } from "./github-actions.ts";
 import type { FactoryState } from "./state-machine.ts";
 
-/** A fake `gh` that keeps one pull request's state in `$HUI_FAKE_GH_DIR/pr.json`, logs each call and fails a merge
- * when the state names a `mergeError`. `viewBroken` makes `gh pr view` answer something unreadable. */
+/** A fake `gh` that answers `pr view --json state,isDraft` from `$HUI_FAKE_GH_DIR/pr.json` and logs each call;
+ * `viewBroken` makes the view answer something unreadable. Any other command is refused, so a write would fail the
+ * test rather than pass quietly. */
 const FAKE_GH = `#!/usr/bin/env node
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 const dir = process.env.HUI_FAKE_GH_DIR;
 const args = process.argv.slice(2);
 appendFileSync(join(dir, "calls.log"), args.join(" ") + "\\n");
-const file = join(dir, "pr.json");
-const read = () => JSON.parse(readFileSync(file, "utf8"));
-const write = (state) => writeFileSync(file, JSON.stringify(state));
-if (args[0] !== "pr") { process.stderr.write("unsupported: " + args.join(" ") + "\\n"); process.exit(2); }
-const state = read();
-if (args[1] === "view") {
-  if (state.viewBroken) { process.stdout.write("not json\\n"); process.exit(0); }
-  process.stdout.write(JSON.stringify({ state: state.state, isDraft: state.isDraft }) + "\\n");
+if (args[0] !== "pr" || args[1] !== "view") {
+  process.stderr.write("unsupported: " + args.join(" ") + "\\n");
+  process.exit(2);
+}
+const state = JSON.parse(readFileSync(join(dir, "pr.json"), "utf8"));
+if (state.viewBroken) {
+  process.stdout.write("not json\\n");
   process.exit(0);
 }
-if (args[1] === "ready") {
-  if (state.readyError) { process.stderr.write("X " + state.readyError + "\\n"); process.exit(1); }
-  write({ ...state, isDraft: false });
-  process.exit(0);
-}
-if (args[1] === "merge") {
-  if (state.mergeError) { process.stderr.write("X " + state.mergeError + "\\n"); process.exit(1); }
-  if (!state.mergeLeavesOpen) write({ ...state, state: "MERGED", isDraft: false });
-  process.exit(0);
-}
-process.stderr.write("unsupported: " + args.join(" ") + "\\n");
-process.exit(2);
+process.stdout.write(JSON.stringify({ state: state.state, isDraft: state.isDraft }) + "\\n");
 `;
 
 const PR_URL = "https://github.com/acme/widgets/pull/42";
@@ -55,7 +45,7 @@ async function fixture(t: TestContext, state: Record<string, unknown>) {
     const log = await readFile(join(root, "calls.log"), "utf8").catch(() => "");
     return log.split("\n").filter((line) => line !== "");
   };
-  const port = createGitHubPullRequestActions({ command: gh, env: { ...process.env, HUI_FAKE_GH_DIR: root } });
+  const port = createGitHubPullRequestObserver({ command: gh, env: { ...process.env, HUI_FAKE_GH_DIR: root } });
   return { root, port, calls };
 }
 
@@ -91,101 +81,54 @@ test("ghFailureLine strips gh's marker, takes the first line and clips what is l
   assert.ok(long.endsWith("…"));
 });
 
-test("mark-ready flips a draft ready and reads it back, running no merge", async (t) => {
-  const { port, calls } = await fixture(t, { isDraft: true });
-  const result = await port.perform({ action: "mark-ready", prUrl: PR_URL });
-  assert.deepEqual(result, { ok: true, state: "OPEN", draft: false, merged: false });
-  assert.deepEqual(await calls(), [
-    `pr view ${PR_URL} --json state,isDraft`,
-    `pr ready ${PR_URL}`,
-    `pr view ${PR_URL} --json state,isDraft`,
-  ]);
-});
+test("observe reads a draft, a ready, a merged and a closed pull request without writing anything to GitHub", async (t) => {
+  const draft = await fixture(t, { isDraft: true });
+  assert.deepEqual(await draft.port.observe({ prUrl: PR_URL }), { ok: true, state: "OPEN", draft: true, merged: false });
+  assert.deepEqual(await draft.calls(), [`pr view ${PR_URL} --json state,isDraft`]);
 
-test("merge marks a draft ready first, merges with --squash --delete-branch, and only a MERGED read-back counts", async (t) => {
-  const { port, calls } = await fixture(t, { isDraft: true });
-  const result = await port.perform({ action: "merge", prUrl: PR_URL });
-  assert.deepEqual(result, { ok: true, state: "MERGED", draft: false, merged: true });
-  assert.deepEqual(await calls(), [
-    `pr view ${PR_URL} --json state,isDraft`,
-    `pr ready ${PR_URL}`,
-    `pr merge ${PR_URL} --squash --delete-branch`,
-    `pr view ${PR_URL} --json state,isDraft`,
-  ]);
-});
-
-test("a merge on a pull request that is already ready runs no pr ready, and one already merged writes nothing", async (t) => {
   const ready = await fixture(t, { isDraft: false });
-  assert.deepEqual(await ready.port.perform({ action: "merge", prUrl: PR_URL }), { ok: true, state: "MERGED", draft: false, merged: true });
-  assert.deepEqual(await ready.calls(), [
-    `pr view ${PR_URL} --json state,isDraft`,
-    `pr merge ${PR_URL} --squash --delete-branch`,
-    `pr view ${PR_URL} --json state,isDraft`,
-  ]);
+  assert.deepEqual(await ready.port.observe({ prUrl: PR_URL }), { ok: true, state: "OPEN", draft: false, merged: false });
 
   const merged = await fixture(t, { state: "MERGED", isDraft: false });
-  assert.deepEqual(await merged.port.perform({ action: "merge", prUrl: PR_URL }), { ok: true, state: "MERGED", draft: false, merged: true });
-  assert.deepEqual(await merged.calls(), [`pr view ${PR_URL} --json state,isDraft`]);
-});
-
-test("a refused merge, a refused ready and a closed pull request each answer ok: false with GitHub's own words", async (t) => {
-  const refused = await fixture(t, { isDraft: false, mergeError: "Pull request acme/widgets#42 is not mergeable: the base branch policy prohibits the merge." });
-  assert.deepEqual(await refused.port.perform({ action: "merge", prUrl: PR_URL }), {
-    ok: false,
-    error: "Pull request acme/widgets#42 is not mergeable: the base branch policy prohibits the merge.",
-    state: "OPEN",
-    draft: false,
-    merged: false,
-  });
-  assert.equal((await refused.calls()).length, 2, "a refused merge is not read back as merged");
-
-  const notReady = await fixture(t, { isDraft: true, readyError: "Pull request #42 is already ready for review" });
-  assert.deepEqual(await notReady.port.perform({ action: "mark-ready", prUrl: PR_URL }), {
-    ok: false,
-    error: "Pull request #42 is already ready for review",
-    state: "OPEN",
-    draft: true,
-    merged: false,
-  });
+  assert.deepEqual(await merged.port.observe({ prUrl: PR_URL }), { ok: true, state: "MERGED", draft: false, merged: true });
+  assert.deepEqual(await merged.calls(), [`pr view ${PR_URL} --json state,isDraft`], "a merged pull request is only read");
 
   const closed = await fixture(t, { state: "CLOSED", isDraft: false });
-  assert.deepEqual(await closed.port.perform({ action: "merge", prUrl: PR_URL }), {
-    ok: false,
-    error: "GitHub reports the pull request closed without merging.",
-    state: "CLOSED",
-    draft: false,
-    merged: false,
-  });
-  assert.deepEqual(await closed.calls(), [`pr view ${PR_URL} --json state,isDraft`]);
+  assert.deepEqual(await closed.port.observe({ prUrl: PR_URL }), { ok: true, state: "CLOSED", draft: false, merged: false });
+  assert.deepEqual(await closed.calls(), [`pr view ${PR_URL} --json state,isDraft`], "a closed pull request is only read");
 });
 
-test("a merge command that leaves the pull request open is reported as not merged, and an unreadable view as an error", async (t) => {
-  const leftOpen = await fixture(t, { isDraft: false, mergeLeavesOpen: true });
-  assert.deepEqual(await leftOpen.port.perform({ action: "merge", prUrl: PR_URL }), {
-    ok: false,
-    error: "GitHub reports the pull request OPEN after the merge command.",
-    state: "OPEN",
-    draft: false,
-    merged: false,
-  });
-
+test("an unreadable view answers ok: false with the reason rather than a state", async (t) => {
   const broken = await fixture(t, { viewBroken: true });
-  assert.deepEqual(await broken.port.perform({ action: "mark-ready", prUrl: PR_URL }), {
+  assert.deepEqual(await broken.port.observe({ prUrl: PR_URL }), {
     ok: false,
     error: "gh pr view did not answer a pull request state.",
+  });
+});
+
+test("a view gh refuses answers ok: false with gh's own clipped line", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "hui-factory-github-"));
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const gh = join(root, "gh");
+  await writeFile(gh, `#!/bin/sh\nprintf 'X Could not resolve to a PullRequest with the number of 42.\\n' >&2\nexit 1\n`);
+  await chmod(gh, 0o755);
+  const port = createGitHubPullRequestObserver({ command: gh, env: { ...process.env, HUI_FAKE_GH_DIR: root } });
+  assert.deepEqual(await port.observe({ prUrl: PR_URL }), {
+    ok: false,
+    error: "Could not resolve to a PullRequest with the number of 42.",
   });
 });
 
 test("a missing gh and a URL that is not a pull request are refused before anything runs", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "hui-factory-github-"));
   t.onTestFinished(() => rm(root, { recursive: true, force: true }));
-  const missing = createGitHubPullRequestActions({ command: join(root, "no-gh"), env: { ...process.env, HUI_FAKE_GH_DIR: root } });
-  const absent = await missing.perform({ action: "merge", prUrl: PR_URL });
+  const missing = createGitHubPullRequestObserver({ command: join(root, "no-gh"), env: { ...process.env, HUI_FAKE_GH_DIR: root } });
+  const absent = await missing.observe({ prUrl: PR_URL });
   assert.equal(absent.ok, false);
   assert.match(absent.ok === false ? absent.error : "", /GitHub CLI \(gh\) is required/u);
 
   const { port, calls } = await fixture(t, {});
-  const refused = await port.perform({ action: "merge", prUrl: "https://example.com/acme/widgets/pull/42" });
+  const refused = await port.observe({ prUrl: "https://example.com/acme/widgets/pull/42" });
   assert.equal(refused.ok, false);
   assert.match(refused.ok === false ? refused.error : "", /Not an https:\/\/github\.com/u);
   assert.deepEqual(await calls(), [], "an unaccepted URL never reaches gh");

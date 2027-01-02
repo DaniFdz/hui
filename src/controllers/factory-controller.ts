@@ -27,8 +27,8 @@
  *
  * Actions. One action at a time per lane (`busyLaneIds`) and per card (`busyDecisionIds`, `answeringIds`), each
  * action's failure kept in `actionError` and its outcome in `actionNotice`. Answering a card whose option names a
- * GitHub action reports what that action did in the same banner: the pull request merged or marked ready on GitHub,
- * or the reason GitHub refused it. A `worktree-risk` refusal of an answer reloads the lane's cards and focuses the guard
+ * GitHub step reports in the same banner that the approval is the lane's to perform and what GitHub reports for the
+ * pull request, or why GitHub could not be read. A `worktree-risk` refusal of an answer reloads the lane's cards and focuses the guard
  * card the refusal raised, saying in the notice that the card below decides what happens to the work; every other
  * failure stays the alert. Closing a lane is asked for in one dialog
  * the controller owns (`closeDialog`, `closePending`): it names the lane before anything is sent, keeps the worktree
@@ -531,22 +531,29 @@ export class FactoryController implements ReactiveController {
   }
 
   /**
-   * Says in the page's one action message what the GitHub action an answered option named did: the pull request merged
-   * or marked ready on GitHub, or why GitHub did not take it. A refused write is the operator's alert, because the
-   * answer is recorded and the lane carries on without the GitHub step.
+   * Says in the page's one action message what an answered card's GitHub step is now: the operator approved merging
+   * or marking the pull request ready, the lane's agent performs it with the repository's own procedure (the gateway
+   * writes nothing to GitHub), and GitHub reports this state, or could not be read. A pull request GitHub reports
+   * closed has nothing left to perform, so the notice says that instead. A failed read is the operator's alert,
+   * because the answer is recorded and the lane still has the step.
    */
   #noteAnswerAction(action: FactoryDecisionActionOutcome): void {
     const pull = action.pullRequest ?? "the pull request";
+    const phrase = action.action === "merge" ? "merging" : "marking ready for review";
     if (action.ok) {
-      if (action.merged === true) {
-        this.actionNotice = `Merged ${pull} on GitHub.`;
+      if (action.merged !== true && action.state === "CLOSED") {
+        const step = action.action === "merge" ? "merge" : "mark ready";
+        this.actionNotice = `Approved ${phrase} ${pull}, but GitHub reports it CLOSED: there is nothing to ${step}. Reopen it or ask through the Leader.`;
         return;
       }
-      this.actionNotice = `Marked ${pull} ready for review on GitHub.`;
+      const observed = action.merged === true
+        ? `GitHub already reports it ${action.state ?? "MERGED"}.`
+        : `GitHub reports it ${action.state ?? "OPEN"}${action.draft === true ? " (still a draft)" : ""}.`;
+      this.actionNotice = `Approved ${phrase} ${pull}; the lane performs it with the repository's own procedure. ${observed}`;
       return;
     }
-    const verb = action.action === "merge" ? "merge" : "mark ready";
-    this.actionError = `GitHub did not ${verb} ${pull}: ${action.error ?? "unknown error"}`;
+    const step = action.action === "merge" ? "merge" : "mark-ready";
+    this.actionError = `The lane has the approved ${step} of ${pull}, but GitHub could not be read: ${action.error ?? "unknown error"}`;
   }
 
   // ---- Lane controls ----------------------------------------------------------------------------------------------

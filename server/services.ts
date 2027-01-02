@@ -140,7 +140,7 @@ import { FactoryNotFoundError } from "./factory/state-machine.ts";
 import { arenaRecordedChecks, createFactoryArena, promptArenaCandidate } from "./factory/arena.ts";
 import type { ArenaCandidateBrief, ArenaCandidateEvidence, ArenaGitPort } from "./factory/arena.ts";
 import { dismissShepherdWatcher, ensureShepherdWatcher, laneWithPullRequest, onPullRequestClosed, onPullRequestMerged, rearmShepherdWatcherAfterChange, shepherdAttentionOutcome, shepherdSettleOutcome, shepherdWatcherOn, withdrawStalePullRequestCards, type ShepherdWatcherPort } from "./factory/shepherd.ts";
-import { createGitHubPullRequestActions } from "./factory/github-actions.ts";
+import { createGitHubPullRequestObserver } from "./factory/github-actions.ts";
 import { collectFollowups } from "./factory/followups.ts";
 import type { Watcher } from "./api/watchers.ts";
 import { runGit } from "./git/worktrees.ts";
@@ -1243,10 +1243,10 @@ export const factoryEngine: FactoryEngine = createFactoryEngine({
   worktreeInventory: async () => (await worktreeService.inventory(await readRegistry())).worktrees,
   shepherd: factoryShepherd,
   guard: factoryGuard,
-  // The GitHub writes an answered card's option can run (mark the lane's draft ready, merge it) through the operator's
-  // GitHub CLI: the same executable the rest of HUI's GitHub integration runs, with `HUI_GITHUB_CLI` pointing tests
-  // and the E2E gateway at a fake.
-  github: createGitHubPullRequestActions({ command: process.env["HUI_GITHUB_CLI"] || "gh" }),
+  // The read of the lane's pull request an answered card's option makes (what GitHub reports for it, never a write)
+  // through the operator's GitHub CLI: the same executable the rest of HUI's GitHub integration runs, with
+  // `HUI_GITHUB_CLI` pointing tests and the E2E gateway at a fake.
+  github: createGitHubPullRequestObserver({ command: process.env["HUI_GITHUB_CLI"] || "gh" }),
   // Follow-ups the lanes raise (their nodes' `state.yaml` `followups` and their conversations' `suggest_task` cards)
   // reach the ledger through this collector, so the Follow-ups list and its actions have something to act on.
   followups: {

@@ -466,8 +466,9 @@ export const FactoryDecisionOption = Type.Object({
   description: Type.Optional(Type.String()),
   consequence: Type.Optional(Type.String()),
   recommended: Type.Optional(Type.Boolean()),
-  /** The GitHub action answering this option runs on the lane's pull request: mark it ready for review, or mark it
-   * ready and merge it. */
+  /** The GitHub step answering this option approves on the lane's pull request: mark it ready for review, or merge
+   * it. Answering the option hands the step to the lane's agent, which performs it with the repository's own
+   * procedure; the gateway itself writes nothing to GitHub. */
   action: Type.Optional(Type.Union([Type.Literal("mark-ready"), Type.Literal("merge")])),
   /** Markdown proof shown when this option is hovered, focused or selected. */
   preview: Type.Optional(Type.String()),
@@ -795,22 +796,24 @@ export const FactoryDecisionAnswerDelivery = Type.Object({
 }, { $id: "FactoryDecisionAnswerDelivery" });
 export type FactoryDecisionAnswerDelivery = Static<typeof FactoryDecisionAnswerDelivery>;
 
-/** What the GitHub action an answered option named did on the lane's pull request: which action ran, whether GitHub
- * took it, what GitHub reports now, and why not when it refused. The answer itself is recorded either way. */
+/** What the gateway did with the GitHub step an answered option named: it recorded the operator's approval as an
+ * instruction the lane's agent performs with the repository's own procedure, and read the lane's pull request back.
+ * `ok` is that read — false with the reason when the lane has no pull request recorded, the gateway has no GitHub
+ * port or `gh` failed — and the gateway never writes to GitHub. The answer itself is recorded either way. */
 export const FactoryDecisionActionOutcome = Type.Object({
   action: Type.Union([Type.Literal("mark-ready"), Type.Literal("merge")]),
   ok: Type.Boolean(),
-  /** The pull request the action ran on, when the lane has one recorded. */
+  /** The pull request whose state the gateway read, when the lane has one recorded. */
   prUrl: Type.Optional(Type.String()),
   /** The pull request as `owner/repo#number`. */
   pullRequest: Type.Optional(Type.String()),
-  /** GitHub's state for the pull request after the write, such as `OPEN`, `MERGED` or `CLOSED`. */
+  /** GitHub's state for the pull request when the gateway read it, such as `OPEN`, `MERGED` or `CLOSED`. */
   state: Type.Optional(Type.String()),
   /** Whether the pull request is still a draft. */
   draft: Type.Optional(Type.Boolean()),
-  /** Whether GitHub reports the pull request merged. */
+  /** Whether GitHub already reports the pull request merged, which settles the lane at once. */
   merged: Type.Optional(Type.Boolean()),
-  /** Why the action did not go through. */
+  /** Why the pull request could not be read back. */
   error: Type.Optional(Type.String()),
 }, { $id: "FactoryDecisionActionOutcome" });
 export type FactoryDecisionActionOutcome = Static<typeof FactoryDecisionActionOutcome>;
@@ -821,7 +824,8 @@ export const FactoryAnswerDecisionResponse = Type.Object({
   /** What carrying the answer to the lane's leader conversation did, when the answer carried one: a card the lane
    * waited on re-enters the leader with a fresh stage brief, and any other card's choice is delivered as a message. */
   delivery: Type.Optional(FactoryDecisionAnswerDelivery),
-  /** What the GitHub action the answered option named did, when the option named one. */
+  /** The GitHub step the answered option named and what GitHub reports for the lane's pull request, when it named
+   * one; the gateway wrote nothing to GitHub. */
   action: Type.Optional(FactoryDecisionActionOutcome),
 }, { $id: "FactoryAnswerDecisionResponse" });
 export type FactoryAnswerDecisionResponse = Static<typeof FactoryAnswerDecisionResponse>;

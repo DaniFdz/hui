@@ -25,7 +25,10 @@
  * watcher's id, state and target or saying none is recorded yet and the gateway will arm it, and forbids the node
  * from listing, starting or re-arming a watcher itself. A pull request stage that runs again on a lane
  * that already recorded a pull request also reads one line naming that pull request URL, so the node updates it on
- * the same branch instead of opening another. `composeLeaderBrief` is the pure builder of the message that carries
+ * the same branch instead of opening another. When the answered card was the one the lane waited on, the brief also
+ * prints the operator's answer with the GitHub step its option approved: the lane's agent performs that step with
+ * the repository's own procedure, the gateway having written nothing to GitHub. `composeLeaderBrief` is the pure
+ * builder of the message that carries
  * that brief to the Lane Leader: a
  * short leader-directed directive (this conversation leads the lane and is not the node; it spawns a fresh subagent
  * with `sessions_spawn` on the node's route — or hands the brief to the lane's worker for `verify` — and ends its
@@ -103,18 +106,19 @@ export type FactoryBriefEarlierAttempt = {
   loopBackFrom?: boolean;
 };
 
-/** What the GitHub action named by an answered option did, as the node brief reports it. */
+/** The GitHub step an answered option stood for, as the node brief reports it: the approval the lane's agent
+ * performs, with what GitHub reports for the pull request now (or why it could not be read). */
 export type FactoryBriefDecisionAction = {
   action: FactoryDecisionOptionAction;
   ok: boolean;
   prUrl?: string;
-  /** The pull request the action ran on as `owner/repo#number`. */
+  /** The pull request as `owner/repo#number`. */
   pullRequest?: string;
   state?: string;
   draft?: boolean;
-  /** Whether GitHub reports the pull request merged. */
+  /** Whether GitHub already reports the pull request merged. */
   merged?: boolean;
-  /** Why the action did not go through. */
+  /** Why the pull request could not be read back. */
   error?: string;
 };
 
@@ -139,15 +143,15 @@ export type ComposeNodeBriefInput = {
    * pull request on the same branch instead of opening another. Absent on a first pass. */
   existingPullRequest?: string;
   /** The decision answer that re-entered the lane, carried into the brief so the leader sees what the operator chose
-   * and, when the answered option named a GitHub action, what the gateway did with it: merged, marked ready or why
-   * the action did not go through. */
+   * and, when the answered option named a GitHub step, the instruction it hands the lane: merge or mark the pull
+   * request ready, with what GitHub reports for it. */
   decisionAnswer?: {
     decisionId: string;
     whatChanged: string;
     whyBlocked: string;
     recommendation: string;
     answer: string;
-    /** What the answered option's GitHub action did, when it named one. */
+    /** The GitHub step the answered option approved, with what GitHub reports for the pull request. */
     action?: FactoryBriefDecisionAction;
   };
   /** The lane's settled attempts that left files on disk, as the engine listed them; omitted when none did. */
@@ -177,16 +181,30 @@ export function earlierAttemptLine(each: FactoryBriefEarlierAttempt): string {
   return `- ${head}: ${each.dir} — ${files}`;
 }
 
-/** The one line under the operator's answer saying what the gateway did with the answered option's GitHub action:
- * merged, marked ready for review, or why the action did not go through. */
+/** The line under the operator's answer that hands the lane its GitHub step: the operator approved a merge or a
+ * marked-ready pull request, the gateway wrote nothing to GitHub, and the lane's agent performs it with the
+ * repository's own documented procedure — reporting what it did and what GitHub answered — with what GitHub reports
+ * for the pull request now. A pull request GitHub already reports merged has nothing left to do; one it reports
+ * closed cannot be merged at all, so the line says so instead of handing the step over. */
 export function decisionActionLine(action: FactoryBriefDecisionAction): string {
-  if (!action.ok) return `GitHub action did not go through: ${action.error ?? "unknown error"}`;
   const pullRequest = action.pullRequest ?? action.prUrl ?? "the lane's pull request";
-  if (action.merged === true) {
-    return `GitHub action: the gateway marked ${pullRequest} ready for review and merged it on GitHub.`;
+  const step = action.action === "merge"
+    ? `merging ${pullRequest}`
+    : `marking ${pullRequest} ready for review`;
+  const observed = !action.ok
+    ? ` GitHub could not be read back: ${action.error ?? "unknown error"}.`
+    : action.merged === true
+      ? ` GitHub already reports it ${action.state ?? "MERGED"}.`
+      : ` GitHub reports it ${action.state ?? "OPEN"}${action.draft === true ? " (still a draft)" : ""}.`;
+  if (action.ok && action.merged !== true && action.state === "CLOSED") {
+    return `GitHub step: the operator approved ${step}. Nothing to perform: GitHub reports the pull request CLOSED, so there is nothing to ${action.action === "merge" ? "merge" : "mark ready"} — reopen it or ask the operator through the Leader instead of running anything on it.`;
   }
-  const draft = action.draft === true ? "; GitHub still reports it as a draft" : "";
-  return `GitHub action: the gateway marked ${pullRequest} ready for review on GitHub${draft}.`;
+  // An approved merge of a pull request GitHub still reports a draft has to flip it first, and a node that reads only
+  // "never flip a draft" would refuse the one prerequisite of the step it was handed.
+  const draftStep = action.action === "merge" && action.ok && action.merged !== true && action.draft === true
+    ? " Marking the draft ready for review is part of the approved merge."
+    : "";
+  return `GitHub step: the operator approved ${step}. The gateway wrote nothing to GitHub: perform it yourself (or through this lane's shepherd node) with this repository's own documented procedure — read its AGENTS.md, CONTRIBUTING.md or a repo-provided skill for the merge method, required checks, branch protection or merge queue it requires — after checking the head commit and the required checks, then report what you ran and what GitHub answered.${draftStep}${observed}`;
 }
 
 /**
@@ -204,8 +222,8 @@ export function decisionActionLine(action: FactoryBriefDecisionAction): string {
  * section naming that watcher or saying none is recorded yet and the gateway will arm it, and forbids the node from
  * listing, starting or re-arming a watcher itself. An existing pull request URL adds one line naming it so the node
  * updates that pull request instead of opening another. An operator's answer that re-entered the lane adds its
- * section, with one more line saying what the gateway did with the answered option's GitHub action when it named
- * one. Pure: every value is named by the caller.
+ * section, with one more line handing over the GitHub step the answered option approved when it named one — the lane
+ * performs it with the repository's own procedure. Pure: every value is named by the caller.
  */
 export function composeNodeBrief(input: ComposeNodeBriefInput): string {
   const { lane, stage, attempt, skill, reads, route, model, loopBack, decisionAnswer, earlierAttempts, memory, followups } = input;
@@ -452,12 +470,12 @@ export const LANE_LEADER_PROMPT = [
   "- Spawn a fresh subagent with `sessions_spawn` on the node's route or model for every attempt. A stage pinned to a `model:` no route names is spawned with `sessions_spawn`'s `model` argument instead of a `route`. A retry spawns a new subagent rather than resuming the one that failed, so a failed attempt's context never leaks into its replacement. `verify` is the one exception: the lane's worker runs it on your word and keeps fixing while checks are red.",
   "- `implement` is always one worker, never a slice fan-out. Work discovered along the way is a follow-up (`state.yaml`'s `followups` or `suggest_task`), not a second worker inside the same attempt.",
   "- Judge the evidence, never the prose: read the attempt's `report.md` and `state.yaml`, the command logs and screenshots in the lane's artifacts, and the pull request through `gh`. \"The tests passed\" in a report is not evidence; a recorded check with its command and exit status is. A skipped check is skipped, never green.",
-  "- Record every state change only through the four validated gateway tools: `factory_advance { lane, stage, reason }`, `factory_loop_back { lane, stage, reason }`, `factory_record_artifact { lane, stage, kind, label, path|href|text }` and `factory_escalate { lane, stage, tier, title, question, options, recommendation, evidence? }`. An option of a card may carry `action: \"mark-ready\"` or `action: \"merge\"`: answering it makes the gateway do that on the lane's pull request. A verdict names the evidence in one line. The gateway validates graph legality, the manifest schema and the loop budget; it never re-judges your evidence.",
+  "- Record every state change only through the four validated gateway tools: `factory_advance { lane, stage, reason }`, `factory_loop_back { lane, stage, reason }`, `factory_record_artifact { lane, stage, kind, label, path|href|text }` and `factory_escalate { lane, stage, tier, title, question, options, recommendation, evidence? }`. An option of a card may carry `action: \"mark-ready\"` or `action: \"merge\"`: answering it is the operator's approval of that GitHub step, which the gateway hands to you as an instruction and you then perform. A verdict names the evidence in one line. The gateway validates graph legality, the manifest schema and the loop budget; it never re-judges your evidence.",
   "- Once a verdict tool commits the stage, the next node's brief arrives as your next user message once this turn ends: end your turn instead of waiting for it or retrying the call.",
   "- Tiers: a tier-1 decision is a reversible detail — decide it and record a lane note (`factory_record_artifact` with kind `note`). A tier-2 fork is an Arena: call `factory_escalate` with `tier: 2`. A tier-3 decision — anything irreversible, any security or auth boundary, a spec contradiction, a spent loop budget, a stall, any merge — raises a Decision Inbox card with `factory_escalate` `tier: 3`.",
   "- A failed or empty plan, implement or pr attempt loops back inside its budget instead of asking the operator: plan and implement retry themselves and pr goes back to implement. A base that moved, a stale or incomplete change, or a red check found at pr is a loop back to implement, not a card; only what the tier-3 rule above lists goes to the operator, and a spent loop budget still raises its card.",
   "- The gateway commits each node's work as the node settles, so a loop-back resumes from a known `HEAD` and fixes forward from it.",
-  "- You never mark a pull request ready for review and never merge it yourself: the operator decides both, and your own turns never run `gh pr ready` or `gh pr merge`. Ask for it with a tier-3 card whose approving option names the GitHub action it stands for: `action: \"merge\"` on the option that marks the draft ready and merges it, `action: \"mark-ready\"` on one that only marks it ready. Never ask the operator to click on GitHub — answering that option is the click, and the gateway runs the GitHub write on the lane's pull request and reports what GitHub said. Escalate anything irreversible rather than doing it.",
+  "- You never mark a pull request ready for review and never merge it before the operator has approved it: the operator decides both. Ask for it with a tier-3 card whose approving option names the GitHub step it stands for: `action: \"merge\"` on the option that merges the pull request, `action: \"mark-ready\"` on one that only marks it ready for review. Never ask the operator to click on GitHub — answering that option is the approval, and the gateway hands you the step as an instruction. The gateway writes nothing to GitHub: once the answer names the step, you perform it (or have the lane's shepherd node perform it) following this repository's own documented procedure — read its `AGENTS.md`, `CONTRIBUTING.md` or a repo-provided skill for the merge method, the required checks, the branch protection or the merge queue it asks for — after checking the head commit and the required checks, then report what you ran and what GitHub answered. Read the pull request back with `gh pr view` and treat only `MERGED` as merged. Escalate anything irreversible rather than doing it.",
   "- When no task is in hand (a resumed conversation), read the lane's state: continue the current attempt or escalate. Never repeat an attempt that already committed.",
   "- Node workers report completion via `factory_node_done` and blockers via `factory_escalate` (which always routes to you first, never directly to the operator). When a `[factory]` wake arrives for a finished, escalated, stalled or exited worker, inspect its transcript via `sessions_history` and its attempt directory, then act (re-brief, spawn fresh, loop back, advance, or escalate tier 3 yourself). If a wake names an attempt you already judged, end your turn with no reply. You are legitimately idle while a node worker, helper subagent or watcher in your lane tree is active; settling with nothing active and no verdict triggers one gateway nudge and then raises a Tier-3 `Lane stalled` card.",
 ].join("\n");

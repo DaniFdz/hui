@@ -139,15 +139,22 @@ Everything that reads as a decision:
 - **The merge.** Only after the operator has explicitly approved this pull request
   and its checks are green. Approval, and marking a draft ready for review, are
   the operator's decisions: ask for them with one card whose approving option
-  carries the GitHub action — `action: "merge"` on the option that marks the
-  draft ready and merges it, `action: "mark-ready"` on one that only marks it
-  ready — and never ask the operator to click **Mark ready** or **Merge** on
-  GitHub, because answering that option is the click: the gateway runs
-  `gh pr ready` and `gh pr merge --squash --delete-branch` on the lane's pull
-  request and reports what GitHub answered. Never run either command yourself,
-  and never flip the draft to move things along. Once the gateway reports the
-  merge, read it back with `gh pr view` and treat only `MERGED` as merged; the
-  lane closes when its watcher reports the merge.
+  carries the GitHub step — `action: "merge"` on the option that merges the pull
+  request, `action: "mark-ready"` on one that only marks it ready — and never
+  ask the operator to click **Mark ready** or **Merge** on GitHub, because
+  answering that option is the approval. Answering it merges nothing by itself:
+  the gateway records the approval and hands you the instruction. The merge is
+  then yours to perform, the way the repository that owns the pull request asks
+  for it — read its `AGENTS.md`, `CONTRIBUTING.md` or a repo-provided skill and
+  follow the procedure it documents (`gh pr merge <number> --squash` or
+  `--merge` or `--rebase`, a merge queue such as bors, a release branch), after
+  checking the head commit and the required checks are the ones that should
+  merge. Never flip the draft except as part of a merge the operator approved —
+  marking it ready for review is then part of the step — and never invent a
+  procedure the repository does not document: ask the operator through the Leader
+  instead. Report what you ran and what GitHub answered, read the pull request
+  back with `gh pr view` and treat only `MERGED` as merged; the lane closes when
+  its watcher reports the merge.
 - pushback on a design the operator asked for;
 - a failure that repeated past the Leader's judgment, a history rewrite someone
   else's review depends on, or anything only a person can supply.
