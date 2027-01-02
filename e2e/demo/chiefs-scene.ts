@@ -1,6 +1,6 @@
 /**
- * The "Chiefs and their groups" clip: a new group that is its own Git project, the Chief of Staff the group gets, and
- * the sessions the chief starts for it. The scene and the scripted model's turns for it live together, so this clip's
+ * The "Captains and their groups" clip: a new group that is its own Git project, the Captain the group gets, and the
+ * sessions the Captain starts for it. The scene and the scripted model's turns for it live together, so this clip's
  * scripts stay out of `provider.ts`'s shared list: its `scripts` array spreads `chiefsScripts` last.
  */
 import { execFileSync } from "node:child_process";
@@ -307,12 +307,12 @@ export const chiefsScripts: Script[] = [
 
 export const chiefsScene: Scene = {
   name: "chiefs",
-  chapter: "Chiefs and their groups",
+  chapter: "Captains and their groups",
   viewport: [1280, 720],
   ready: "Apple Pay at checkout",
   narration: {
     group: "In H U I, a group is a project of its own: one directory, and a fresh worktree for every session it starts.",
-    chief: "Then it gets a Chief of Staff, with the group's project as its context.",
+    captain: "Then it gets its own Captain, with the group's project as its context.",
     delegate: "Give it the outcome, not the steps. It writes each brief, and starts the sessions itself.",
     sessions: "Three sessions, three worktrees. Each does its part, and the group shows where it stands.",
     watch: "The group holds them all, in the sidebar. Open any session to see what it was asked.",
@@ -354,21 +354,16 @@ export const chiefsScene: Scene = {
     await d.waitFor({ css: '[data-session-group="Referrals"]' });
     await d.pause(2_500);
 
-    await d.caption("Give the group its own chief");
-    await d.say("chief");
-    await bring(d, '[data-group-menu-trigger="Referrals"]');
-    await d.waitFor({ css: '[data-group-menu-trigger="Referrals"]' });
-    await d.stage("window.found?.scrollIntoView({ block: 'center', behavior: 'smooth' })");
-    await d.pause(700);
-    await d.click({ css: '[data-group-menu-trigger="Referrals"]' });
-    // The group menu is HUI's overlay seam: Web Awesome's item below its floor, the library's above it.
-    await d.waitFor({ css: "wa-dropdown-item[value='chief'], ui-menu-item[value='chief']" }, 15_000);
+    await d.caption("The group gets its own Captain");
+    await d.say("captain");
+    // The gateway seeded the new group's Captain with the group: its face sits in the group's sidebar header, and one
+    // click opens its chat.
+    await bring(d, '[data-session-group="Referrals"] [data-testid="session-group-captain"]');
     await d.pause(1_600);
-    await d.click({ css: "wa-dropdown-item[value='chief'], ui-menu-item[value='chief']" });
-    // Making the bot, its folder, its memory and its chat takes a moment; the clip opens on the ready chat.
+    await d.click({ css: '[data-session-group="Referrals"] [data-testid="session-group-captain"]' });
     await d.cut(async () => {
       await d.waitFor({ css: ".cm-content[aria-label='Message'], textarea[aria-label='Message']" }, 120_000);
-      await d.waitFor({ text: "Chief of Staff · Referrals" }, 120_000);
+      await d.waitFor({ text: "Captain · Referrals" }, 120_000);
     });
     await d.pause(2_200);
 
@@ -423,7 +418,7 @@ export const chiefsScene: Scene = {
     await d.caption("Open one to see what it was asked");
     await d.click({ css: '[data-session-group="Referrals"] .session-row', contains: "Invite API" });
     await d.waitFor({ css: ".chat-group--peer", contains: "Build the invite API" }, 60_000);
-    await d.waitFor({ css: ".chat-sender-link", text: "Chief of Staff · Referrals" }, 60_000);
+    await d.waitFor({ css: ".chat-sender-link", text: "Captain · Referrals" }, 60_000);
     const brief: Target = { css: ".chat-group--peer", contains: "Build the invite API" };
     await centre(d, brief);
     // The tag that names the chief sits in the message's footer, which HUI paints on hover. Point at the brief once it is

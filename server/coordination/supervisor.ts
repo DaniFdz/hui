@@ -1,7 +1,7 @@
 /**
  * HUI's supervisor: what continues an Autonomous session that stopped, with nobody watching.
  *
- * It replaces the push the gateway used to make into a chief's chat (the removed `server/heartbeat.ts`): nothing is
+ * It replaces the push the gateway used to make into a Chief of Staff's chat (the removed `server/heartbeat.ts`): nothing is
  * written into a bot's conversation, no bot turn is spent, and no session is prompted that the operator is looking at.
  * One pass per stopped session, in three tiers:
  *
@@ -225,7 +225,7 @@ export function unprovenCompletion(digest: SupervisorDigest): string | undefined
   return "it names no branch, no pull request and no completed step";
 }
 
-/** The row HUI writes when no chief ever stated one: the board's own shape, with the supervisor's counters at zero. */
+/** The row HUI writes when no Captain ever stated one: the board's own shape, with the supervisor's counters at zero. */
 function rowBase(record: SessionRecord, now: number): CoordinationSessionRow {
   return {
     sessionId: record.id,

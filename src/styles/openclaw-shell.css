@@ -958,43 +958,26 @@ hui-attention-popover .attention-popover__open { cursor: pointer; }
   color: var(--danger);
 }
 
-.app-shell .group-action-dialog__chief {
+.app-shell .group-action-dialog__captain {
   display: grid;
   gap: 3px;
-  cursor: var(--cursor-action);
 }
 
-.app-shell .group-action-dialog__chief-choice {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--text);
-  font-size: var(--control-ui-text-sm);
-}
-
-.app-shell .group-action-dialog__chief-title {
+.app-shell .group-action-dialog__captain-title {
   color: var(--text-strong);
   font-size: var(--control-ui-text-sm);
   font-weight: 600;
 }
 
-/* The chief a group already has: its name and what it is doing, never indented as the checkbox's description is. */
-.app-shell .group-action-dialog__chief-active {
+/* The Captain a group already has: its name and what it is doing. */
+.app-shell .group-action-dialog__captain-active {
   margin: 0;
   color: var(--text);
   font-size: var(--control-ui-text-sm);
 }
 
-.app-shell .group-action-dialog__chief-choice input {
-  margin: 0;
-  width: 16px;
-  height: 16px;
-  accent-color: var(--accent);
-}
-
-.app-shell .group-action-dialog__chief .exec-approval-sub {
+.app-shell .group-action-dialog__captain .exec-approval-sub {
   margin-top: 0;
-  padding-left: 24px;
 }
 
 .app-shell .session-group__toggle {
@@ -1220,7 +1203,7 @@ hui-attention-popover .attention-popover__open { cursor: pointer; }
 /* A group's Chief of Staff: its own face in the group header, as the one link to the chief's chat. It replaces the mark
  * a bot-started row used to carry, so the list draws one control per group instead of one per row. The target matches the
  * `＋` and `⋯` beside it (22px, 14px optics) and grows to 32px with the face to 18px where the pointer is a finger. */
-.app-shell .session-group__chief {
+.app-shell .session-group__captain {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
@@ -1232,16 +1215,16 @@ hui-attention-popover .attention-popover__open { cursor: pointer; }
   opacity: .95;
   text-decoration: none;
 }
-.app-shell .session-group__chief:hover { background: color-mix(in srgb, var(--bg-hover) 78%, transparent); opacity: 1; }
-.app-shell .session-group__chief:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.app-shell .session-group__captain:hover { background: color-mix(in srgb, var(--bg-hover) 78%, transparent); opacity: 1; }
+.app-shell .session-group__captain:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* sm draws a 32px face and a 28px emoji tile, far larger than this 24px header line needs; both read at 18px, centred in
  * the 24px target, so a face and an emoji read at the same size in the same place. */
-.app-shell .session-group__chief .bot-avatar--face hui-bot-face { --bot-face-size: 18px; }
-.app-shell .session-group__chief .bot-avatar--emoji { width: 18px; height: 18px; margin: 0; font-size: 11px; }
+.app-shell .session-group__captain .bot-avatar--face hui-bot-face { --bot-face-size: 18px; }
+.app-shell .session-group__captain .bot-avatar--emoji { width: 18px; height: 18px; margin: 0; font-size: 11px; }
 @media (hover: none), (pointer: coarse) {
-  .app-shell .session-group__chief { width: 32px; height: 32px; }
-  .app-shell .session-group__chief .bot-avatar--face hui-bot-face { --bot-face-size: 20px; }
-  .app-shell .session-group__chief .bot-avatar--emoji { width: 20px; height: 20px; font-size: 12px; }
+  .app-shell .session-group__captain { width: 32px; height: 32px; }
+  .app-shell .session-group__captain .bot-avatar--face hui-bot-face { --bot-face-size: 20px; }
+  .app-shell .session-group__captain .bot-avatar--emoji { width: 20px; height: 20px; font-size: 12px; }
 }
 
 .app-shell .sidebar-recent-session__text {

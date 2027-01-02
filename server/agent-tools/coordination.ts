@@ -1,11 +1,11 @@
 /**
- * The coordination tools a chief and an Autonomous session share: what the group is doing (`read_coordination`),
+ * The coordination tools a Captain and an Autonomous session share: what the group is doing (`read_coordination`),
  * answering a card without leaving the chat (`answer_ask`), stating a change the whole group must follow
  * (`record_revision`) and acknowledging that a revision landed (`ack_revision`).
  *
  * Every one of them reads and writes the same durable store the dashboard uses (`server/coordination/store.ts`), and an
  * answer goes through the dashboard's own handler, so answering here and answering there are one decision rather than
- * two. The tools refuse what a caller is not: a session cannot answer another session's card, only a chief states a
+ * two. The tools refuse what a caller is not: a session cannot answer another session's card, only a Captain states a
  * requirement, and only an Autonomous session acknowledges one.
  */
 import type { CoordinationSessionRow, CoordinationSnapshot, DurableAsk, RequirementRevision } from "../api/coordination.ts";
@@ -36,8 +36,8 @@ export type CoordinationToolDeps = {
   answerAsk: (askId: string, request: { optionId?: string; text?: string; requestId: string }) => Promise<DurableAsk>;
   /** The registry record of a session, for its group and the row this tool states when the group has none. */
   session: (sessionId: string) => Promise<ToolSession | undefined>;
-  /** Whether this conversation is a group chief's chat. */
-  isChief: (sessionId: string) => Promise<boolean>;
+  /** Whether this conversation is a group Captain's chat. */
+  isCaptain: (sessionId: string) => Promise<boolean>;
   now?: () => Date;
 };
 
@@ -93,7 +93,7 @@ function baseRow(session: ToolSession, at: string): CoordinationSessionRow {
   };
 }
 
-/** A revision's name as the chief says it to a session: `r3`. */
+/** A revision's name as the Captain says it to a session: `r3`. */
 export const revisionName = (seq: number): string => `r${seq}`;
 
 export class CoordinationTools {
@@ -140,7 +140,7 @@ export class CoordinationTools {
     };
   }
 
-  /** Answer a card through the dashboard's own path. A chief answers any card in its group; a session answers its own. */
+  /** Answer a card through the dashboard's own path. A Captain answers any card in its group; a session answers its own. */
   async answer(callerSessionId: string, params: Record<string, unknown>) {
     const session = await this.#require(callerSessionId);
     const askId = text(params, "askId", 200);
@@ -149,9 +149,9 @@ export class CoordinationTools {
     if (!optionId && !answerText) throw new CoordinationToolError("An answer needs optionId, text, or both.");
     const ask = (await this.#deps.snapshot()).asks.find((each) => each.id === askId);
     if (!ask) throw new CoordinationToolError(`Unknown ask: ${askId}`);
-    const chief = await this.#deps.isChief(callerSessionId);
-    if (!chief && ask.sessionId !== session.id) throw new CoordinationToolError("A session answers its own cards; this one belongs to another session.");
-    if (ask.group !== session.group && !chief) throw new CoordinationToolError("That card belongs to another group.");
+    const captain = await this.#deps.isCaptain(callerSessionId);
+    if (!captain && ask.sessionId !== session.id) throw new CoordinationToolError("A session answers its own cards; this one belongs to another session.");
+    if (ask.group !== session.group && !captain) throw new CoordinationToolError("That card belongs to another group.");
     if (!needsOperator(ask)) throw new CoordinationToolError(`That card is already ${ask.state}.`);
     if (optionId && !ask.options.some((option) => option.id === optionId)) {
       throw new CoordinationToolError(`That card offers: ${ask.options.map((option) => option.id).join(", ")}.`);
@@ -172,7 +172,7 @@ export class CoordinationTools {
   /** State a change the whole group must follow, and bump the contract of every session it affects. */
   async recordRevision(callerSessionId: string, params: Record<string, unknown>) {
     const session = await this.#require(callerSessionId);
-    if (!(await this.#deps.isChief(callerSessionId))) throw new CoordinationToolError("Only a group's chief records a requirement revision.");
+    if (!(await this.#deps.isCaptain(callerSessionId))) throw new CoordinationToolError("Only a group's Captain records a requirement revision.");
     const statement = text(params, "statement", COORDINATION_TOOL_LIMITS.statement);
     const note = text(params, "note", COORDINATION_TOOL_LIMITS.note, false);
     const named = ids(params, "affectedSessionIds");

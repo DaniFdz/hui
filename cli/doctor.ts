@@ -9,7 +9,7 @@ import { appearanceCheck } from "./doctor-appearance.ts";
 import { fallbackCheck } from "./doctor-fallback.ts";
 import { autonomyCheck } from "./doctor-autonomy.ts";
 import { botsCheck } from "./doctor-bots.ts";
-import { chiefsCheck } from "./doctor-chiefs.ts";
+import { captainsCheck } from "./doctor-captains.ts";
 import { optChatCheck } from "./doctor-optchat.ts";
 import { staffCheck } from "./doctor-staff.ts";
 import { datadogCheck } from "./doctor-datadog.ts";
@@ -28,7 +28,7 @@ export type DoctorReport = { ok: boolean; checks: DoctorResult[] };
 
 /** Every check, in report order. The app check needs the installation: `--fix` reinstalls the app from it. */
 export function doctorChecks(installation: Installation): readonly DoctorCheck[] {
-  return [piSessionsCheck, triggersCheck, botsCheck, chiefsCheck, optChatCheck, staffCheck, datadogCheck, kanbanCheck, appearanceCheck, fallbackCheck, autonomyCheck, coordinationCheck, connectorsCheck, factoryCheck, extensionsCheck(installation.packageRoot), appCheck(installation)];
+  return [piSessionsCheck, triggersCheck, botsCheck, captainsCheck, optChatCheck, staffCheck, datadogCheck, kanbanCheck, appearanceCheck, fallbackCheck, autonomyCheck, coordinationCheck, connectorsCheck, factoryCheck, extensionsCheck(installation.packageRoot), appCheck(installation)];
 }
 
 export async function runDoctor(options: {

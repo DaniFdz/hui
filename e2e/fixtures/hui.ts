@@ -1,7 +1,7 @@
 /**
  * HUI's fixture for the shared e2e suite: the disposable gateway each target runs against (restartable against the same
  * state and port), setup and cleanup through its API, the deterministic provider's address and barriers, gateway
- * requests a test holds, rejects, answers or delivers while dropping the answer, disposable chiefs and Git repositories, cleanup
+ * requests a test holds, rejects, answers or delivers while dropping the answer, disposable Captains and Git repositories, cleanup
  * of the sessions, tasks and bots a test created, searches of the gateway's state and secret directories, and every step whose
  * gesture or reading would differ per platform, kept in one table per target that the web fills: opening, reloading
  * and clearing the app, taps, holds (one kept open until a test lets go), drags held mid-way, context menus, a message's actions (a hover reveals its
@@ -110,11 +110,12 @@ export type Hui = {
   api<T>(method: string, path: string, body?: unknown): Promise<T>;
   createSession(input: { title: string; tool?: "pi"; group?: string; cwd?: string; model?: string }): Promise<{ id: string }>;
   /**
-   * A real group chief owned by this test, so its conversation and usage are removed by the normal bot cleanup. It gets a
-   * group of its own, which names this checkout's workspace as the project its sessions run in: without a directory a
-   * group refuses `create_session` and `sessions_spawn` rather than place the work in the chief's own folder.
+   * A real group Captain owned by this test, so its conversation and usage are removed by the normal bot cleanup. It gets
+   * a group of its own, which names this checkout's workspace as the project its sessions run in: without a directory a
+   * group refuses `create_session` and `sessions_spawn` rather than place the work in the Captain's own folder. The
+   * gateway creates the group's Captain in the same request, so this reads it back from the roster.
    */
-  createChief(): Promise<{ id: string; name: string; sessionId: string; group: string }>;
+  createCaptain(): Promise<{ id: string; name: string; sessionId: string; group: string }>;
   createSubagent(parent: { id: string }): Promise<{ id: string; title: string }>;
   prompt(session: { id: string }, text: string): Promise<void>;
   provider: { url: string; held(): Promise<void>; release(): Promise<void> };
@@ -380,7 +381,7 @@ export type Hui = {
 };
 
 /** The steps whose gesture or reading differs per platform; each target fills its own table of them. */
-type PlatformSteps = Omit<Hui, "workspace" | "configDir" | "piAgentDir" | "gateway" | "api" | "createSession" | "createChief" | "prompt" | "createSubagent" | "provider" | "restartGateway" | "exitRuntimes" | "repository" | "holdTool" | "openSubagent" | "world" | "gatewayStub" | "automationClock">;
+type PlatformSteps = Omit<Hui, "workspace" | "configDir" | "piAgentDir" | "gateway" | "api" | "createSession" | "createCaptain" | "prompt" | "createSubagent" | "provider" | "restartGateway" | "exitRuntimes" | "repository" | "holdTool" | "openSubagent" | "world" | "gatewayStub" | "automationClock">;
 
 /** A tap at the middle of where a target is at the moment of the press. */
 const tapAt = async (target: Locator) => {
@@ -1773,16 +1774,19 @@ function huiTest(offline: boolean) {
       api,
       createSession: async (input) =>
         (await api<{ session: { id: string } }>("POST", "/__hui/sessions", { cwd: receipt.workspace, ...input })).session,
-      createChief: async () => {
-        // Never prompt the launcher's shared seeded chief: its real usage otherwise leaks into later tests.
+      createCaptain: async () => {
+        // Never prompt the launcher's shared home Captain: its real usage otherwise leaks into later tests.
         const group = `E2E ${randomUUID()}`;
+        // The Captain works in the bot folder the gateway makes for it; its group names the directory its sessions run in.
         await api("POST", "/__hui/session-groups", { name: group, cwd: receipt.workspace });
-        // The chief works in the bot folder the gateway makes for it; its group names the directory its sessions run in.
-        const { bot } = await api<{ bot: { id: string; name: string; sessionId: string; group: string } }>(
-          "POST", "/__hui/staff/chiefs", { group },
-        );
-        expect(existingBots.has(bot.id)).toBe(false);
-        return bot;
+        const found = async () => (await api<{ bots: Array<{ id: string; name: string; sessionId: string; group?: string }> }>(
+          "GET", "/__hui/bots",
+        )).bots.find((bot) => bot.group === group);
+        let bot = await found();
+        await expect.poll(async () => Boolean(bot ?? (bot = await found())), { timeout: 60_000 }).toBe(true);
+        const captain = (bot ?? await found())!;
+        expect(existingBots.has(captain.id)).toBe(false);
+        return { id: captain.id, name: captain.name, sessionId: captain.sessionId, group };
       },
       prompt,
       world: async (name) => {

@@ -359,6 +359,8 @@ export function parseBot(value: unknown): BotView | undefined {
     ...(worker ? { worker } : {}),
     ...(avatar ? { avatar } : {}),
     ...(voice ? { voice } : {}),
+    // The Captain role: the shell draws a group's Captain in its header, and the group's New session defaults name it.
+    ...(value["captain"] === true ? { captain: true } : {}),
     ...(value["hidden"] === true ? { hidden: true } : {}),
     ...(value["archived"] === true ? { archived: true } : {}),
     ...(disabledTools.length ? { disabledTools } : {}),

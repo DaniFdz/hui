@@ -13,17 +13,16 @@ const groupMenu = async (screen: Screen, hui: Hui, label: string, item: string) 
   await screen.getByText(item, { visible: true }).tap();
 };
 
-test("New group in the toolbar or a group's menu creates a group above OTHER even when filters hid every row, saves its directory and creates its chief, resets search and status but keeps the sort, and shows a rejected name", { tags: ["SESS-023"], platforms: ["web"] }, async ({ screen, hui }) => {
-  // A worker in the list, so the dialog also offers the machine a group's sessions and its chief run on.
+test("New group in the toolbar or a group's menu creates a group above OTHER even when filters hid every row, saves its directory and gets its Captain, resets search and status but keeps the sort, and shows a rejected name", { tags: ["SESS-023"], platforms: ["web"] }, async ({ screen, hui }) => {
+  // A worker in the list, so the dialog also offers the machine a group's sessions and its Captain run on.
   await hui.api("POST", "/__hui/workers", { name: "Group box", command: "ssh nowhere" });
   const newGroup = screen.getByRole("button", "New group");
   const name = screen.getByLabel("Group name");
   const search = screen.getByPlaceholder("Search sessions");
   const dialog = screen.getByRole("dialog", { name: "New group" });
   const directory = dialog.getByRole("combobox", "Working directory");
-  const chiefChoice = dialog.getByRole("checkbox", { name: /^Create a Chief of Staff/u });
   const researchLab = async () => (await hui.api<Listed>("GET", "/__hui/sessions")).groups.find((entry) => entry.label === "Research Lab");
-  const hasChief = async () => (await hui.api<{ bots: { group?: string }[] }>("GET", "/__hui/bots")).bots.some((bot) => bot.group === "Research Lab");
+  const hasCaptain = async () => (await hui.api<{ bots: { group?: string }[] }>("GET", "/__hui/bots")).bots.some((bot) => bot.group === "Research Lab");
   // The control a group's dialog came from holds focus again: the toolbar's New group on the wide layout, and the
   // drawer's opener on a phone, which closed before the dialog opened (the test below is that case).
   const dialogOpener = screen.getByRole("button", /^(New group|Open navigation)$/u, { visible: true });
@@ -48,21 +47,20 @@ test("New group in the toolbar or a group's menu creates a group above OTHER eve
 
   await newGroup.tap();
   await expect(name).toBeFocused();
-  // The dialog asks for the group's New session defaults and its chief in the same step.
+  // The dialog asks for the group's New session defaults, and the gateway creates the group's Captain with it: there is
+  // no checkbox to tick.
   await expect(hui.picker(dialog, { prefix: "Run on" })).toContainText("Local");
   await expect(directory).toBeVisible();
-  await expect(chiefChoice).not.toBeChecked();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
   await name.fill("Research Lab");
   await directory.fill(hui.workspace);
-  // The suggestion list the field opens would cover the checkbox below it: leaving the field closes it.
+  // The suggestion list the field opens would cover the environment choices below it: leaving the field closes it.
   await dialog.getByText("New group", { exact: true }).tap();
   await expect(directory).toHaveAttribute("aria-expanded", "false");
-  await chiefChoice.tap();
-  await expect(chiefChoice).toBeChecked();
   await screen.getByRole("button", "Create group").tap();
   await expect(dialogOpener).toBeFocused();
   expect((await researchLab())?.cwd).toBe(hui.workspace);
-  await expect.poll(hasChief, { timeout: 60_000 }).toBe(true);
+  await expect.poll(hasCaptain, { timeout: 60_000 }).toBe(true);
   // Creating a group closes the drawer it came from on a phone, so the group and the rows are read again from there.
   await hui.sessionList();
   await expect(screen.getByRole("button", "RESEARCH LAB")).toBeVisible();
@@ -85,9 +83,9 @@ test("New group in the toolbar or a group's menu creates a group above OTHER eve
   await screen.getByRole("button", "Cancel").tap();
   await expect(name).toBeHidden();
 
-  // The chief the dialog created is a bot of its own, listed on the Bots tab.
+  // The Captain the gateway created with the group is a bot of its own, listed on the Bots tab.
   await roster(screen, hui);
-  await expect(screen.getByLabel(/^Chief of Staff · Research Lab,/u)).toBeVisible();
+  await expect(screen.getByLabel(/^Captain · Research Lab,/u)).toBeVisible();
 });
 
 test("on a phone the drawer closes before the New group dialog opens and focus returns to Open navigation", { tags: ["SESS-023"], platforms: ["web"] }, async ({ screen, hui }) => {

@@ -62,7 +62,7 @@ import { resolveWorkingDirectory } from "../git/working-directories.ts";
 import { GATEWAY_ONLY_TOOLS } from "../worker/gateway-tools.ts";
 import { BOT_SKILL_NAME, type BotSkillFiles } from "./skills.ts";
 import type { BotOwnSkill } from "../api/bots.ts";
-import { isChiefBot, isChiefTitle } from "./chief-title.ts";
+import { isCaptainBot, isCaptainTitle } from "./captain-title.ts";
 
 /** `message_bot` messages one bot may send per hour: a backstop behind the hop guard. */
 const MESSAGES_PER_HOUR = 30;
@@ -443,13 +443,13 @@ export class BotService {
     return (await this.#registry.list()).find((bot) => bot.sessionId === sessionId);
   }
 
-  /** Whether the bot is a chief of staff (`chief-title.ts`): its record's `chief`, else its title. Only a chief's chat
+  /** Whether the bot is a Captain (`captain-title.ts`): its record's `captain`, else its title. Only a Captain's chat
    * carries its delegation rule, and a worker's host asks this before each of that chat's prompts. From the last registry
    * read, and read now for a bot it does not hold yet (the first prompt after a restart). */
-  async isChief(botId: string): Promise<boolean> {
+  async isCaptain(botId: string): Promise<boolean> {
     const cached = this.#registry.cached.find((candidate) => candidate.id === botId);
     const bot = cached ?? (await this.#registry.list()).find((candidate) => candidate.id === botId);
-    return isChiefBot(bot);
+    return isCaptainBot(bot);
   }
 
   /**
@@ -557,7 +557,7 @@ export class BotService {
           handle: input.handle ?? uniqueHandle(handleFromName(input.name), handles),
           name: input.name,
           ...(input.title ? { title: input.title } : {}),
-          ...(isChiefTitle(input.title) ? { chief: true as const } : {}),
+          ...(isCaptainTitle(input.title) ? { captain: true as const } : {}),
           ...(input.description ? { description: input.description } : {}),
           ...(input.group ? { group: input.group } : {}),
           ...(tagging ? { tagging } : {}),
@@ -2084,8 +2084,8 @@ function patched(bot: BotRecord, patch: BotPatch, cwd: string | undefined, updat
     else delete next.hidden;
   }
   if (patch.split) next.split = true;
-  // A chief title gives the role, and the record keeps it: renaming the bot later never takes its delegation away.
-  if (isChiefTitle(next.title)) next.chief = true;
+  // A Captain title gives the role, and the record keeps it: renaming the bot later never takes its delegation away.
+  if (isCaptainTitle(next.title)) next.captain = true;
   return next;
 }
 

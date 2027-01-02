@@ -216,7 +216,7 @@ const groupDefaults = {
   baseRef: Type.Optional(Type.String()),
   worker: Type.Optional(Type.String()),
   connectors: Type.Optional(Type.Record(Type.String(), Type.Boolean())),
-  /** The mode New Session pre-selects for this group, and the mode a Chief of Staff's sessions start in; absent inherits
+  /** The mode New Session pre-selects for this group, and the mode a Captain's sessions start in; absent inherits
    * Settings' Autonomous default. */
   autonomousMode: Type.Optional(AutonomousMode),
   /** This group's own answer for how its sessions are supervised; absent inherits Settings → Tools. */

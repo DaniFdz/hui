@@ -1781,11 +1781,11 @@ a gateway restart. Nothing here is written into `sessions.json`.
 
 **A session row** is derived, never stored as such: each non-archived, non-subagent, non-bot session in the registry
 gets one. Its `state` is `blocked` while an open ask or a failed run waits on the operator. Otherwise the state the
-shared status store already holds for it stands — `merged` when a chief recorded the merge, `ready` as a board recorded
-it, `planning` or `executing` as a chief or the gateway last wrote it (switching Autonomous mode on writes `executing`,
+shared status store already holds for it stands — `merged` when a Captain recorded the merge, `ready` as a board recorded
+it, `planning` or `executing` as a Captain or the gateway last wrote it (switching Autonomous mode on writes `executing`,
 off writes `planning`) — and a row nothing wrote is `executing` when the
 session is autonomous and `planning` otherwise. A session's goal status is the only fact that settles it: `complete` and
-`paused` are finished work, and nothing else derives a settled state for the row. What a chief or HUI's supervisor
+`paused` are finished work, and nothing else derives a settled state for the row. What a Captain or HUI's supervisor
 records about it — `dependsOn`, `files`, `contractRev`, `appliedRev`,
 `branch`, `prLabel`, `prUrl`, `supervisorAttempts`, `supervisorBudget`,
 `totalContinuations`, `noProgressStreak`, `lastFingerprint`, `lastArtifactHash`, `autoAnsweredCount`, `paused` and
@@ -1794,7 +1794,7 @@ records about it — `dependsOn`, `files`, `contractRev`, `appliedRev`,
 Every row also states **who keeps it moving**, in `driver`: `supervisor` for a session that runs Autonomous, which HUI's
 supervisor continues when it stops (and `paused` says when it has stopped doing so), and `operator` for every other
 session, which waits for them. It is derived from the session's own record on every read, never stored as a decision, so
-a chief reading `read_coordination` or its `## Coordination` brief sees a session the operator approved and kept beside
+a Captain reading `read_coordination` or its `## Coordination` brief sees a session the operator approved and kept beside
 one that was handed off, and can tell whose move each one is.
 
 **An ask** (`DurableAsk`) is one thing the operator must decide. Its `id` is also the pending question's id when the ask
@@ -1875,24 +1875,24 @@ delivered ask is history, so dismissing it is a `409`; an unknown ask is a `404`
 
 ### The coordination tools
 
-Four agent tools read and write the same board the dashboard draws, so a chief or a session never has to leave its chat
+Four agent tools read and write the same board the dashboard draws, so a Captain or a session never has to leave its chat
 to keep the group's status true.
 
 | Tool | Who | What it does |
 |---|---|---|
-| `read_coordination` | a chief or a session | The group's live board as a short summary: each session's state, pull request, dependencies and contract/applied revision; the cards still waiting on the operator; and the last revisions. Capped at 25 sessions, 12 cards and 8 revisions, so a long-running group never floods a turn |
-| `answer_ask` | a chief, or a session answering its own card | `{ askId, optionId?, text? }` answers through `POST /__hui/asks/:id/answer`, so answering here and answering on the dashboard are one decision, with the same delivery and the same refusal of a second, different answer |
-| `record_revision` | a chief only | `{ statement, note?, affectedSessionIds? }` appends one `RequirementRevision` (`seq`, the statement verbatim, the note, `by: "chief"`, the affected sessions — the whole group when none are named) and moves each affected session's `contractRev` to it. It answers with the revision's name (`r3`) and the chief sends it on with `sessions_send` starting `[Revision r3]` |
+| `read_coordination` | a Captain or a session | The group's live board as a short summary: each session's state, pull request, dependencies and contract/applied revision; the cards still waiting on the operator; and the last revisions. Capped at 25 sessions, 12 cards and 8 revisions, so a long-running group never floods a turn |
+| `answer_ask` | a Captain, or a session answering its own card | `{ askId, optionId?, text? }` answers through `POST /__hui/asks/:id/answer`, so answering here and answering on the dashboard are one decision, with the same delivery and the same refusal of a second, different answer |
+| `record_revision` | a Captain only | `{ statement, note?, affectedSessionIds? }` appends one `RequirementRevision` (`seq`, the statement verbatim, the note, `by: "chief"`, the affected sessions — the whole group when none are named) and moves each affected session's `contractRev` to it. It answers with the revision's name (`r3`) and the Captain sends it on with `sessions_send` starting `[Revision r3]` |
 | `ack_revision` | an Autonomous session | `{ revision: "r3" }` sets its own `appliedRev` once the change is in its work, so the supervisor no longer counts the revision as waiting on it. An unknown revision, or one this session is not affected by, is refused |
 
-A chief's chat and every Autonomous session also carry a `## Coordination` prompt section, composed again for each
+A Captain's chat and every Autonomous session also carry a `## Coordination` prompt section, composed again for each
 request from the live board (`server/coordination/brief.ts`, capped at 2 KiB): the group's requirement revision, every
 session with what it waits on and which revisions it has not applied, the cards that need the operator, and the
 revisions in flight. It is never remembered by the conversation, so a compacted history still knows what the group is
-doing. A chief's section names the three tools that act on the board; a session's names the revision it owes an
+doing. A Captain's section names the three tools that act on the board; a session's names the revision it owes an
 acknowledgement for.
 
-A new Chief of Staff bot starts without `write`, `edit`, `bash` and `terminal` (`CHIEF_DISABLED_TOOLS`), so its chat
+A new Captain bot starts without `write`, `edit`, `bash` and `terminal` (`CAPTAIN_DISABLED_TOOLS`), so its chat
 delegates, steers and reports instead of writing the code itself; the operator can turn any of them back on in Tools &
 skills.
 
@@ -2781,7 +2781,7 @@ route included. Other methods return 405.
 | `~/.config/hui/bots.json` | HUI | Bots, separate from `sessions.json`: `{ version: 1, bots: BotRecord[] }`, mode 0600. Serialized mutations, atomic rename. A record that does not validate is skipped, reported once in Logs and written back untouched; a file with a newer `version` or invalid JSON is refused and never overwritten. See [Bots](#bots). |
 | `~/.config/hui/datadog.json` | HUI | Datadog orgs for link previews: `{ version: 1, orgs: [{ name, site }] }`, mode 0600, atomic rename. Names and sites only; pup keeps the tokens. A file HUI cannot read, or with another `version`, is reported and never overwritten. See [Datadog orgs](#datadog-orgs). |
 | `~/.config/hui/usage-cache.json` | HUI | What the Usage report already counted, per time zone: `{ version: 1, store, zones: { [zone]: { writtenAt, sessions, readings, marks, claimed, recordedSpend, pullRequests, reportedCost, unplacedSpend, undatedRecords, unavailable, registeredSessions, readSessions } } }`, mode 0600, atomic rename, at most two zones. Counters, the registry snapshot they were counted from and created pull-request references; no transcript body. It is a cache: a file HUI cannot read, or one another store or another `version` wrote, is ignored and rebuilt. See [Usage reporting](#usage-reporting). |
-| `~/.config/hui/coordination.json` | HUI | The shared status board: `{ version: 1, revision, groups: { [label]: { revision, rows, revisions } }, asks }`, mode 0600. Serialized writes, atomic rename. Settled asks are capped at the newest 200 while every `open` and `answered` one is kept, so the file cannot grow with the gateway's history. The supervisor's counters sit in each session's row. See [Shared status board](#shared-status-board) and [The supervisor](#the-supervisor); `hui doctor` reports and, under `--fix`, expires asks whose session is gone or archived, drops a watch on a session that no longer exists and removes the `Heartbeat` routines a previous build gave chiefs. |
+| `~/.config/hui/coordination.json` | HUI | The shared status board: `{ version: 1, revision, groups: { [label]: { revision, rows, revisions } }, asks }`, mode 0600. Serialized writes, atomic rename. Settled asks are capped at the newest 200 while every `open` and `answered` one is kept, so the file cannot grow with the gateway's history. The supervisor's counters sit in each session's row. See [Shared status board](#shared-status-board) and [The supervisor](#the-supervisor); `hui doctor` reports and, under `--fix`, expires asks whose session is gone or archived, drops a watch on a session that no longer exists and removes the `Heartbeat` routines a previous build gave Captains. |
 | `~/.hui/factory/factory.json` | HUI | The Software Factory's lanes, decisions, artifacts, follow-ups, drafts and group bindings: `{ version: 1, revision, lanes, decisions, artifacts, followups, drafts, groupBindings }`, mode 0600. One transition at a time behind a queue, written through a temporary file and a rename, so an event a subscriber sees describes state already on disk. A missing file reads as empty, and an unparseable or other-version file reads as empty too but is preserved beside the fresh document the next write commits: the store renames it to `factory.json.corrupt-<timestamp>` (bounded and unique) before writing, so nothing it could not read is ever destroyed; a lane stored before visits, timing, transitions, verdicts or follow-ups existed reads with them empty. The API projection computes each lane's `costUsd`, `leaderCostUsd`, `subagentCostUsd` and `totalTokens` with its processed-token split (`totalInputTokens`, `totalOutputTokens`, `totalCacheReadTokens`, `totalCacheWriteTokens`) and each stage run's attributed cost, processed tokens and split from the Usage-counted session histories (cached and incremental) of the lane's registry tree, archived and released sessions included, rather than writing cost into this ledger: non-leader sessions are attributed by `createdAt` to the stage run and the rollup is merged monotonically with any stored ledger figures in the projection, so a closed lane and a restarted gateway keep the figures while archived conversation records and their Durable or legacy histories remain readable and the reader rebuilds once after a restart. A session on a remote worker has no history readable here, so its spend is unavailable exactly as Usage reports it; cost is computed from the histories rather than written to this ledger, so the stored ledger figures remain a lane's floor, and a session whose history was counted stays counted from the reader's cached scan until its record or history identity changes or the gateway restarts, when a history that is gone contributes nothing fresh. A stage run keeps the context report its own session measured when its node reported `factory_node_done` — `contextUsed`, `contextWindow` and `contextParts` (at most 8 parts of at most 80 characters each) — written only from that measurement and never derived from the run's `tokens` spend or a default window, so a run whose session reported none carries none. A lane keeps the `leaderSessionId` that leads it and, while its status is `paused`, the `pausedAt` the operator paused it at; a follow-up keeps the `assignedTo` and `assignedAt` of the lane it was handed to without that settling it, and a draft keeps its `pending`, `claimed` or `dismissed` status beside the newest 100 pending ones. `HUI_FACTORY_DIR` moves the whole state root. `hui doctor` reports a ledger it cannot parse or does not know the version of — and under `--fix` moves it aside the same way — a decision stored in the previous format (copied aside and rewritten into the current shape under `--fix`), a lane still in hand whose stored pipeline is the previous built-in `default-sdlc` snapshot (reported as `legacy-pipeline:<id>` and upgraded under `--fix` in the same `factory.json.backup-<timestamp>` copy and atomic rewrite, custom pipelines left untouched), a lane still in hand whose recorded worktree checkout is gone, and a Decision Inbox card still open for a lane that is closed or no longer stored. It also reports the shepherd watchers in `~/.config/hui/watchers.json` whose recorded command is neither current form (rewritten to the baseline under `--fix`) or whose pull request names no lane still in hand (record removed with only its own log, script and exit files under `--fix`), blocks an unreadable or wrong-shape watcher registry and an unusable target without rewriting them, and skips watcher repairs when `--fix` had to move the ledger or settle-guard file aside first. See [Software Factory](#software-factory). |
 | `~/.hui/factory/workers.yaml` | HUI | The factory's worker pools: `{ version: 1, pools: [{ name, workers, strategy, max_lanes_per_worker, fallback? }] }`, mode 0600, atomic rename. A missing file reads as the implicit `default` pool over `local` and the connected workers; a file that exists but does not validate is refused, never overwritten. See [Software Factory](#software-factory). |
 | `~/.hui/factory/pipelines/*.yaml` | HUI | The operator's pipeline files, read-only to the factory: each is one pipeline, snake_case on disk, overriding a built-in pipeline of the same name. A bad file is an error naming the file. Written by the operator, not by HUI. See [Software Factory](#software-factory). |
@@ -2824,10 +2824,10 @@ session-tool contract (see also [Suggested tasks](#suggested-tasks)):
 
 | Tool | Contract |
 |---|---|
-| `create_session` | Only a Chief of Staff bot may call this; a normal agent is refused and uses `sessions_spawn`. `{ prompt, cwd?, title?, group?, worker?, worktree?, branchName?, baseRef?, route?, model?, thinking? }`: create an ordinary top-level session in a group, optionally in a new Git worktree and on a worker (its id, its name, or `local` for this machine). The target group's stored New session defaults decide its directory, machine, Git environment (`workspaceMode`) and base ref; the call fills in only what the group leaves unset. A group chief's own group is the default, then the caller's directory, group and worker. The lead starts on a `route`'s model and reasoning level, or on a raw `model` only when HUI's Settings selects it (the primary, the fallback, the utility or a configured route's model; any other raw model is refused, naming the selected ones), else on `settings.models.primary`; its reasoning is the call's own level, then the route's pinned level, then the saved default (`settings.models.thinking`), never the calling chat's model or level, and a call may pass PI's levels through `max` but not Ultra, which is the operator's own per-session choice. A group never lends a session the chief's own bot folder: with neither the group's directory nor one in the call, the call is refused with "This group has no project directory. Set it in the group's New session defaults." The brief is the session's first prompt, tagged from the calling bot like every message a bot sends into a chat; it becomes the PR lead, with HUI's phase protocol, and is not a child, so `sessions_list` and `sessions_history` do not show it. A chief has a ceiling, refused before the session exists: 8 of the sessions it started working at once (starting, running or waiting on an answer) and 12 started in a rolling hour, with the refusal naming the limit and the count |
+| `create_session` | Only a Captain bot may call this; a normal agent is refused and uses `sessions_spawn`. `{ prompt, cwd?, title?, group?, worker?, worktree?, branchName?, baseRef?, route?, model?, thinking? }`: create an ordinary top-level session in a group, optionally in a new Git worktree and on a worker (its id, its name, or `local` for this machine). The target group's stored New session defaults decide its directory, machine, Git environment (`workspaceMode`) and base ref; the call fills in only what the group leaves unset. A group Captain's own group is the default, then the caller's directory, group and worker. The lead starts on a `route`'s model and reasoning level, or on a raw `model` only when HUI's Settings selects it (the primary, the fallback, the utility or a configured route's model; any other raw model is refused, naming the selected ones), else on `settings.models.primary`; its reasoning is the call's own level, then the route's pinned level, then the saved default (`settings.models.thinking`), never the calling chat's model or level, and a call may pass PI's levels through `max` but not Ultra, which is the operator's own per-session choice. A group never lends a session the Captain's own bot folder: with neither the group's directory nor one in the call, the call is refused with "This group has no project directory. Set it in the group's New session defaults." The brief is the session's first prompt, tagged from the calling bot like every message a bot sends into a chat; it becomes the PR lead, with HUI's phase protocol, and is not a child, so `sessions_list` and `sessions_history` do not show it. A Captain has a ceiling, refused before the session exists: 8 of the sessions it started working at once (starting, running or waiting on an answer) and 12 started in a rolling hour, with the refusal naming the limit and the count |
 | `watch_session` | `{ action: "list" | "add" | "remove", session? }`: list the sessions the caller watches with their status, goal and watchers; add a session in the caller's group; or remove it. A watched session becomes visible to the caller's `sessions_list`, `sessions_history` and `sessions_send`; HUI's supervisor continues an Autonomous one when it stops ([The supervisor](#the-supervisor)), and the caller reads any session's stop through `sessions_history`. An archived session, a bot's chat and a session in another group cannot be watched |
 | `worker_stats` | `{}`: this machine and every configured worker with CPU, memory, disk, GPU, connection state and running session counts, plus the least loaded connected machine within headroom (CPU under 70%, memory under 80%, disk under 85%, fewer running sessions than half its cores). A disconnected or erroring worker has no metrics and is not recommended; when every machine is over a limit the reply carries `leastLoaded` instead; `local` is the gateway's machine |
-| `sessions_spawn` | Persist and start one isolated child session; accepts task, optional label/route or model/thinking, a bounded run timeout and `collect`; a `route` resolves to its model and pinned reasoning level from HUI settings before the child exists, and a route that is unknown, sent together with `model`, or whose model is missing from the caller's available models is rejected before any child is created, naming the route to fix or the configured route names; a raw `model` missing from that catalog names close matches (an unavailable or empty catalog does not block); a child of a group chief's chat takes the group's stored directory as its own and for a `worktree`, and the group's machine (`worker`), refusing like `create_session` when the group names no directory; returns immediately with task and child session ids, plus `queued: true` when a collected child waits for a slot |
+| `sessions_spawn` | Persist and start one isolated child session; accepts task, optional label/route or model/thinking, a bounded run timeout and `collect`; a `route` resolves to its model and pinned reasoning level from HUI settings before the child exists, and a route that is unknown, sent together with `model`, or whose model is missing from the caller's available models is rejected before any child is created, naming the route to fix or the configured route names; a raw `model` missing from that catalog names close matches (an unavailable or empty catalog does not block); a child of a group Captain's chat takes the group's stored directory as its own and for a `worktree`, and the group's machine (`worker`), refusing like `create_session` when the group names no directory; returns immediately with task and child session ids, plus `queued: true` when a collected child waits for a slot |
 | `agents_wait` | `{ ids, timeoutSeconds? }`: 1-100 task (or child session) ids of the caller's own children; any other id rejects the call. Resolves when all have finished, at the timeout (default 600, 1-3600 s), or as soon as a message is steered to the caller (once per change of its steering queue in a tool round), with `{ completed: [{ taskId, sessionKey, label, status, result?, error? }], pending: [taskId], interrupted?: string }`; `interrupted` says a steered message ended the wait while tasks were pending. An abort rejects it. Returned results count as delivered. Replayed after a Durable crash |
 | `sessions_list` | Return metadata for at most 100 sessions in the caller's parent/child tree |
 | `sessions_history` | Return at most 100 recent structured entries from a visible session; tool entries are opt-in and the UTF-8 serialized result is capped at 80 KiB. A single entry larger than the cap becomes an explicit omission error entry |
@@ -3253,10 +3253,10 @@ conversation's terminals live in the gateway but open that worker's own shell,
 and its browser runs on the host),
 `bot.section {botId}` (`{ section: string | null, chief: boolean }`, the
 `bots` prompt section of a bot whose chat runs on that worker, and whether it is
-a Chief of Staff by its record or, on a record from before the field, its title;
+a Captain by its record or, on a record from before the field, its title;
 any other bot is refused),
 `bot.project {botId}` (`{ cwd: string | null }`, the project directory of that
-Chief of Staff's group, whose context file its chat's prompt carries; any other
+Captain's group, whose context file its chat's prompt carries; any other
 bot is refused, a bot the operator filed under a group is of none, and a bot of
 no group gets `null`; a directory typed from that machine's home (`~/work`) is
 expanded by the host against its own home) and
@@ -3433,7 +3433,7 @@ type BotRecord = {
   handle: string;              // unique; lowercase [a-z0-9-], 1–32, no leading/trailing dash; "events" and "import" are reserved
   name: string;                // 1–60, one line
   title?: string;              // role, ≤ 80, one line
-  chief?: true;                // it is a Chief of Staff: written with a chief title and kept across a rename (below)
+  captain?: true;              // it is a Captain: written with a Captain title and kept across a rename (below)
   description?: string;        // ≤ 500; what it does and when to tag it, as a skill's description (below)
   tagging?: "mention" | "nobody"; // who may tag it (below); absent: anyone
   cwd: string;                 // absolute existing directory (on a worker, a directory there); the persona is not here but SOUL.md (below)
@@ -3511,23 +3511,33 @@ or aborted provider attempts may be billed without being counted. PI estimates
 cost from its model pricing, not the provider's bill. Earlier missing usage is
 not recovered; a clear or rewind starts the replacement memory's counter over.
 
-### Chief of Staff
+### Captain
 
-A bot is a Chief of Staff because its record says so. `chief` is written when
-the bot is created with the title `Chief of Staff` or `Chief of Staff · <group>`,
-and when the operator gives it such a title, and it stays when the bot is
-renamed: the role never rides on the words in `title` again. It is what gives
-that chat `create_session`, its group's project directory and machine, and the
-chief an Autonomous session of its group is handed to. A record written before
-the field existed reads from its title instead, so an existing chief keeps
-working; `hui doctor` reports those records and `--fix` writes the field.
+A bot is a Captain because its record says so. `captain` is written when the bot
+is created with the title `Captain` or `Captain · <group>`, and when the operator
+gives it such a title, and it stays when the bot is renamed: the role never
+rides on the words in `title` again. It is what gives that chat `create_session`,
+its group's project directory and machine, and the Captain an Autonomous session
+of its group is handed to. A record written before the field existed reads from
+its title instead, so an existing Captain keeps working; `hui doctor` reports
+those records and `--fix` writes the field. A record still carrying the `chief`
+of a Captain from before Captains is never a Captain: the gateway archives
+every one of those bots once (`server/staff/service.ts`), and `hui doctor` reports
+the ones still active and archives them under `--fix`.
 
-What one chief may start is capped: 8 of the sessions it started working at once
-(starting, running, or waiting on an answer) and 12 started in a rolling hour.
-Past either, `create_session` is refused with the limit and the count, and the
-chief lets one finish, reuses a running session or waits. A place frees when that
-session's turn ends, and the hour frees itself as it rolls; archiving a session
-never gives a start back.
+The staff pack (`staff/`) seeds one home Captain, of no group, and one Captain for
+every custom session group that names a project directory, in the bot's own
+folder, on the machine the group runs on. Creating a group creates its Captain in
+the same request; a group whose machine is a remote worker that is not connected
+gets none until that worker is, and `hui doctor` reports a group still without
+one.
+
+What one Captain may start is capped: 8 of the sessions it started working at
+once (starting, running, or waiting on an answer) and 12 started in a rolling
+hour. Past either, `create_session` is refused with the limit and the count, and
+the Captain lets one finish, reuses a running session or waits. A place frees when
+that session's turn ends, and the hour frees itself as it rolls; archiving a
+session never gives a start back.
 
 ### Prompt files
 
@@ -3809,10 +3819,6 @@ Query `id=&n=`.
 
 200 `{ text }`. OptChat's `zoom(id, n)` output: the two lines under line `id+n`, `n = 1` the whole message (`id+0\|kind: text`), or its own "No line id+n."; `id`/`n` must be whole numbers (400)
 
-### `POST /__hui/staff/chiefs`
-
-201 `BotResponse`. `{ group }`, nothing else: the custom session group's label (1-200 characters, trimmed as `POST /__hui/session-groups` trims it), which must name a configured group that states a project directory. Creates one bot named `Chief of Staff · <group>`, with the staff pack's SOUL.md and skills in its own folder, its `group` set, and its chat in that folder (`<HUI config>/bots/<id>`) on the machine the group runs on: the group's `worker` when it names one, this gateway otherwise. The group's project directory is where the sessions its chief creates run, not where the chief's own chat works; the chief's prompt carries the project's context file (the first of `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD` there) beside its own folder's. The pack's routes are added to Settings when missing. The pack's skills are written in the bot's own folder on the host that keeps it: its group's worker, or this gateway; a worker that keeps no bot skills gets no write. Asking again for the same group answers 200 with that chief, restoring it first if it was archived, so a group never has two. 400 for a missing group, an unknown group, a group with no project directory ("This group has no project directory. Set it in the group's New session defaults.") or an unknown field. A group that already has its chief still answers it, whatever its directory
-
 ### `GET /__hui/bots/:id/catalog`
 
 200 `BotCatalog`. What the operator can turn off in the bot's chat and what is off, read from its `hui.bot` document; a roster copy that differs is repaired. It opens the chat (as a message would), so an extension's tools are listed; an archived bot's chat, or one that can't start, gets only the tools every chat has (`live: false`). An access request the chat waits on comes along as `request`. Archived bots too
@@ -4056,17 +4062,17 @@ everything on by default: a bot restricted by hand gains newly installed tools.
   while something is off: it lists what is off (powerful tools marked) and how to
   ask for it, and tells the bot not to work around a turned-off tool through
   other tools, bots or sessions.
-- **`hui_chief`**, a prompt section only a Chief of Staff bot's chat carries, on
+- **`hui_captain`**, a prompt section only a Captain bot's chat carries, on
   every request: quick work is a child's (`sessions_spawn`: a read-only probe,
   one command, one small independent check, one reply, and a child never owns a
   branch or a pull request), every real task gets its own session
   (`create_session`: anything with more than one step, any change that writes
   code, a long build, test or e2e run), that session is the lead for one pull
-  request, and the chief writes no code a worker or a session can write. It is
-  HUI's section, not the pack's `chief-mode` skill body: nothing opens a skill
+  request, and the Captain writes no code a worker or a session can write. It is
+  HUI's section, not the pack's `captain-mode` skill body: nothing opens a skill
   body by itself, so the routing rule reaches the model without a `read`. A new
-  chief's chat also starts without `write`, `edit`, `bash` and `terminal`
-  (`CHIEF_DISABLED_TOOLS`), so the operator's Tools & skills page lists them off.
+  Captain's chat also starts without `write`, `edit`, `bash` and `terminal`
+  (`CAPTAIN_DISABLED_TOOLS`), so the operator's Tools & skills page lists them off.
 - **`hui_artifacts`**, the `## Artifacts` section a gateway-hosted Durable
   conversation with artifacts carries on each request, composed from the
   artifact store's summaries — each artifact's id, kind, version, title (at most
@@ -4077,7 +4083,7 @@ everything on by default: a bot restricted by hand gains newly installed tools.
   between `hui_goal` and `hui_coordination`; a conversation with no artifacts
   carries none, and a conversation on a remote worker or the legacy PI runtime
   carries none either.
-- **`hui_coordination`**, the `## Coordination` section a chief's chat and every
+- **`hui_coordination`**, the `## Coordination` section a Captain's chat and every
   Autonomous session carry on each request, composed from the live board
   ([The coordination tools](#the-coordination-tools)) and capped at 2 KiB: the group and its
   requirement revision, each session with what it waits on and which revisions it has not
@@ -4685,19 +4691,19 @@ at once after a create or a `PUT`), never a request per list.
 The host's `bots` prompt section comes from this gateway: the host asks it
 (`bot.section`), which answers only for a bot that runs on that worker, so a
 bot on a worker knows the whole roster and `message_bot` crosses both ways. That
-answer also says whether the bot is a Chief of Staff (`chief`), so
-a chief's chat hosted on a worker carries its `hui_chief` section as a local
-chief's does. A
+answer also says whether the bot is a Captain, under the field name this worker
+protocol has always used (`chief`), so a Captain's chat hosted on a worker
+carries its `hui_captain` section as a local Captain's does. A
 session on the worker gets its list of the bots it may tag the same way (`bot.section`
 without `botId`, asked of its own gateway), and is offered `hui-bot-tag` as every
 Durable session is;
 its tags reach the gateway the same way
 (its tool call reaches the gateway through the agent-tool bridge, as any HUI
 tool of a remote session). With no gateway attached the section is left out,
-as `message_bot` could not deliver anything then either. A chief's group is this
+as `message_bot` could not deliver anything then either. A Captain's group is this
 gateway's too: the host asks `bot.project` for the directory of the group the bot
 works for, and the chat's prompt carries that project's context file beside its
-own folder's, as a local chief's does; a bot of no group carries none, and with
+own folder's, as a local Captain's does; a bot of no group carries none, and with
 no gateway attached it is left out, as a gateway that keeps no groups leaves it.
 OptChat's compactor
 runs on the worker with the bot's utility model, else the utility model of the
@@ -5191,7 +5197,7 @@ The worktree suffix belongs to each new session, not the group. Non-Git or empty
 directories clear the group's Git defaults. A saved ref is resolved by Git only
 when a session starts; stale/missing refs produce the ordinary launch error.
 Direct session API calls continue to use their explicit inputs, not group defaults.
-A Chief of Staff's `create_session` call is the exception: the target group's
+A Captain's `create_session` call is the exception: the target group's
 stored defaults win over the tool's arguments (see
 [PI session coordination tools](#pi-session-coordination-tools)).
 
@@ -5636,11 +5642,11 @@ or a registry record carrying only the older `autonomous: true`, reads as `off` 
 mode is independent of the reasoning level and of fast mode.
 
 While it is on, each request's system prompt carries a `hui_autonomous` section, and the session loads the
-staff pack's own skills (`staff/skills`): `chief-mode`, its playbooks, `delegate`, `verify`, `review`, `plan`, `decision`,
-`principles` and `ship`. It follows `chief-mode` inside its own session, in its own checkout, with its own subagents, and
+staff pack's own skills (`staff/skills`): `captain-mode`, its playbooks, `delegate`, `verify`, `review`, `plan`, `decision`,
+`principles` and `ship`. It follows `captain-mode` inside its own session, in its own checkout, with its own subagents, and
 never creates another session for a phase. It plans, then goes: it states the plan in its own reply, written with the
 `technical-writing` skill (the goal, what changes, what stays, the evidence, the risks and where it will stop), and
-carries on, because nothing waits for an approval. A chief cannot see a widget, so a session a Chief of Staff supervises
+carries on, because nothing waits for an approval. A Captain cannot see a widget, so a session a Captain supervises
 writes its plan as text.
 
 Where `sessions_spawn` is offered it then gives every step to a subagent, one task each, and spawns them without
@@ -5649,15 +5655,15 @@ investigation, a `worker` per change, a fresh `verifier` for the checks, a `revi
 round). It verifies, opens the pull request as a draft, and keeps it moving until its checks pass and no review comment is
 open. It never marks the draft ready for review, merges it or deploys: the operator does.
 
-A session a Chief of Staff starts with `create_session` carries `autonomous` from its creation, and its chief is the Chief
-of Staff of its group, else the Chief of Staff of no group (not an archived bot); a chief that already watches the session
-keeps it, and that watch is what makes it visible to the chief's `sessions_list`, `sessions_history` and
+A session a Captain starts with `create_session` carries `autonomous` from its creation, and its Captain is the Captain
+of its group, else the home Captain of no group (not an archived bot); a Captain that already watches the session
+keeps it, and that watch is what makes it visible to the Captain's `sessions_list`, `sessions_history` and
 `sessions_send`. HUI's own supervisor continues the session when it stops ([The supervisor](#the-supervisor)): nothing is
-written into a chief's chat and no bot turn is spent. A session the operator started is not given to a chief: its stops
+written into a Captain's chat and no bot turn is spent. A session the operator started is not given to a Captain: its stops
 are reported in its own chat. Not continued at once: a stop while the session's subagents or watchers still work, a run
 the operator stopped, and a run that failed (it retries or shows its error). An active goal does not continue by itself in
 this mode: the session's supervisor takes the next step. Turning the mode off removes the section and takes back the watch
-HUI gave the chief; a chief's own watch stays, and so does one given before the gateway last restarted. A fork starts on
+HUI gave the Captain; a Captain's own watch stays, and so does one given before the gateway last restarted. A fork starts on
 `off`.
 
 Every Autonomous session also carries the shared `## Coordination` section composed for each request
@@ -7739,7 +7745,7 @@ conversation's tombstoned ids under `removed`.
 The `artifact` tool's guidance tells the agent the panel is the operator's live
 view of the session, and asks it for a `status` markdown artifact — the goal,
 the plan and what is running now — upserted at each milestone; the PR-lead,
-Autonomous and chief-mode protocols repeat that instruction. The per-request
+Autonomous and captain-mode protocols repeat that instruction. The per-request
 `hui_artifacts` prompt section described above lists the conversation's
 artifacts with their freshness so the agent keeps them current, including after
 a compaction.

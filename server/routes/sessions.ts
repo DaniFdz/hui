@@ -3,7 +3,9 @@
  * (rename or change defaults, delete), `GET/POST /__hui/sessions` (the list, a new session or a worktree launch),
  * `GET /__hui/sessions/search` (transcript search) and `PATCH/DELETE /__hui/sessions/:id` (change or remove one
  * session), over `sessions.ts`, `sessions/lifecycle.ts` and `sessions/search.ts`.
- * `hui.ts` applies the `x-hui` guard before dispatching here and keeps the `/__hui/sessions/events` stream.
+ * `hui.ts` applies the `x-hui` guard before dispatching here and keeps the `/__hui/sessions/events` stream. Creating a
+group also seeds its Captain (`staff/service.ts`), which the gateway answers for, so a new project group has one from
+the start and no menu has to create it.
  */
 import type { BotService } from "../bots/service.ts";
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
@@ -59,7 +61,7 @@ export function foreverChatRefusal(handle: string | undefined, operation: "compa
 }
 
 /** A group's label, normalised the one way every route reads one: trimmed, 1-`SESSION_GROUP_MAX` characters, without
- * control characters, and never the reserved `ungrouped`. Both the group routes and the chief route call this, so a
+ * control characters, and never the reserved `ungrouped`. Every group route calls this, so a
  * group created here can always be named there. */
 export function sessionGroupName(body: Record<string, unknown>, key = "name"): string {
   if (typeof body[key] !== "string") throw new Error("A group name is required.");
@@ -205,6 +207,12 @@ export function createSessionRoutes(deps: {
   views: Pick<ReturnType<typeof createSessionViews>, "toView">;
   bots: Pick<BotService, "botForSession">;
   workers: Pick<WorkerService, "list">;
+  /** Seeds a new group's Captain (`staff/service.ts`); absent where no bot is seeded (a route test's own deps). */
+  captains?: {
+    ensure: (group: { label: string; worker?: string; cwd?: string }) => Promise<string | undefined>;
+    /** Moves a renamed group's Captain to the new label before `ensure` runs for it. */
+    rename?: (from: string, to: string) => Promise<void>;
+  };
 }) {
   async function handle(request: RouteRequest): Promise<JsonResult | undefined> {
     const { method, path } = request;
@@ -217,7 +225,16 @@ export function createSessionRoutes(deps: {
       try {
         const body = (await request.json()) as Record<string, unknown>;
         const label = sessionGroupName(body);
-        await createSessionGroup(label, await sessionGroupDefaults(body, { hasWorker }));
+        const defaults = await sessionGroupDefaults(body, { hasWorker });
+        await createSessionGroup(label, defaults);
+        // The group's Captain is created with the group, so a new project group has its own from the start. A group that
+        // names no project directory, or whose machine is a worker that is not connected, gets none: the group is created
+        // either way, and `hui doctor` reports a group still without one.
+        await deps.captains?.ensure({
+          label,
+          ...(defaults.worker ? { worker: defaults.worker } : {}),
+          ...(defaults.cwd ? { cwd: defaults.cwd } : {}),
+        }).catch(() => undefined);
         return reply(SessionList, await sessionList.refresh());
       } catch (error) {
         return reply(SessionError, {
@@ -252,7 +269,23 @@ export function createSessionRoutes(deps: {
             hasWorker,
           });
           await updateSessionGroup(label, patch);
-          if (patch.connectors !== undefined) await liveSessions.syncGroupConnectors(patch.label ?? label);
+          const named = patch.label ?? label;
+          // A renamed group keeps its Captain: its record and bot move to the new label before `ensure` looks for one.
+          if (patch.label !== undefined && patch.label !== label) {
+            await deps.captains?.rename?.(label, patch.label).catch(() => undefined);
+          }
+          if (patch.connectors !== undefined) await liveSessions.syncGroupConnectors(named);
+          // A group that has just named its project directory gets its Captain now, as a group created with one does:
+          // that directory is where its Captain's sessions run. A group still without one, or whose machine is a worker
+          // that is not connected, gets none, and the gateway's next start tries again.
+          const stated = (await readSessionGroups()).find((group) => group.label === named);
+          if ((patch.cwd !== undefined || patch.label !== undefined) && stated?.cwd) {
+            await deps.captains?.ensure({
+              label: stated.label,
+              ...(stated.worker ? { worker: stated.worker } : {}),
+              cwd: stated.cwd,
+            }).catch(() => undefined);
+          }
         }
         return reply(SessionList, await sessionList.refresh());
       } catch (error) {

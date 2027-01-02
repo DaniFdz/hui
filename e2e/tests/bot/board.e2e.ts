@@ -19,7 +19,7 @@ type ListedSession = {
 
 test("the Bots landing board counts and draws only live work, opening a running crew node, a nested subagent at depth 2 and their sessions", { tags: ["BOT-001"], platforms: ["web"] }, async ({ screen, hui }) => {
   const { bot } = await hui.api<{ bot: { id: string; name: string } }>("POST", "/__hui/bots", { name: "Board Bot", title: "Board fixture", soul });
-  const chief = await hui.createChief();
+  const chief = await hui.createCaptain();
   let createdBotId = "";
   let held: { release(): Promise<void> } | undefined;
   const listed = async () => (await hui.api<{ groups: Array<{ sessions: ListedSession[] }> }>("GET", "/__hui/sessions"))

@@ -5,6 +5,7 @@ import type { RuntimeCompaction, RuntimeModel, RuntimeQuestion, SessionGroup, Se
 import type { PowerStatus } from "./api/schema/power.ts";
 import type { FactoryPipelineInfo } from "./api/schema/factory.ts";
 import type { ConnectorView } from "./api/connectors.ts";
+import type { BotView } from "./api/schema/bots.ts";
 import type { ComposerController } from "./controllers/composer-controller.ts";
 import type { ConversationController } from "./controllers/conversation-controller.ts";
 import type { FactoryController } from "./controllers/factory-controller.ts";
@@ -1189,17 +1190,30 @@ test("a group's default directory uses the themed combobox instead of a native d
   assert.doesNotMatch(dialog, /<datalist/u);
 });
 
-test("the new group's chief checkbox is named by its label, not by the sentence that describes it", () => {
+test("the new group dialog asks for no Captain: HUI seeds one for every group that names a working directory", () => {
   const app = shell();
   app.groupAction = { action: "new" };
   const dialog = text(app.renderGroupActionDialog());
-  assert.match(dialog, /<input type="checkbox" aria-describedby="group-action-chief-description"/u);
-  const start = dialog.indexOf('<label class="group-action-dialog__chief-choice">');
-  assert.notEqual(start, -1, dialog);
-  const label = dialog.slice(start, dialog.indexOf("</label>", start) + "</label>".length);
-  assert.match(label, /Create a Chief of Staff/u);
-  assert.doesNotMatch(label, /A chief plans/u, "the description stays out of the control's accessible name");
-  assert.match(dialog, /<span class="exec-approval-sub" id="group-action-chief-description">A chief plans and starts/u);
+  assert.doesNotMatch(dialog, /Create a Chief of Staff|Create a Captain/u, "no control creates a Captain by hand");
+  assert.doesNotMatch(dialog, /<input type="checkbox"/u, "and nothing to tick beside the group's own fields");
+  assert.match(dialog, /New group/u);
+});
+
+test("a group's Captain field shows the Captain it has, with the button to open its chat", () => {
+  const app = shell();
+  const roster = app as unknown as { bots: { list: BotView[] } };
+  roster.bots.list = [{ id: "bot-cap", handle: "captain", name: "Captain · Frontend", group: "Frontend", captain: true, status: "idle" } as unknown as BotView];
+  app.groupAction = { action: "defaults", group: { name: "Frontend", label: "Frontend", sessions: [] } };
+  const dialog = text(app.renderGroupActionDialog());
+  assert.match(dialog, /group-action-dialog__captain-active[^>]*>Captain active: Captain · Frontend · idle/u);
+  assert.match(dialog, />Open Captain</u, "the field opens the Captain's chat");
+  assert.doesNotMatch(dialog, /Create a Captain|type="checkbox"/u);
+
+  // A group without one is told so, and never offered a checkbox to make one: the gateway seeds it.
+  roster.bots.list = [];
+  const empty = text(app.renderGroupActionDialog());
+  assert.match(empty, /This group has no Captain yet\. HUI creates one for every group that names a working directory/u);
+  assert.doesNotMatch(empty, /Open Captain|Create a Captain/u);
 });
 
 test("a group's default connectors are switch rows that follow each global default", () => {

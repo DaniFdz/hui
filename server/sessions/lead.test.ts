@@ -1,5 +1,5 @@
 /**
- * The PR-lead prompt a chief's session carries: one task end to end, its phases delegated, its artifacts kept current.
+ * The PR-lead prompt a Captain's session carries: one task end to end, its phases delegated, its artifacts kept current.
  */
 import assert from "node:assert/strict";
 import { test } from "vitest";

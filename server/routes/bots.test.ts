@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, test } from "vitest";
 import { botKickoffName, type BotCatalog, type BotMemoryStatus, type BotQuestion, type BotsUpdate, type BotView } from "../bots-format.ts";
 import type { BotIO } from "../../cli/gateway-client.ts";
-import type { RouteRequest } from "../http/route.ts";
 import type { TranscriptEntry } from "../runtimes/types.ts";
 import { completeLines } from "../test-support/json-lines.ts";
 import { expectSchema } from "../test-support/api-schema.ts";
@@ -50,8 +49,7 @@ const { readRegistry } = await import("../sessions/sessions.ts");
 const { durableHost } = await import("../runtimes/durable-host.ts");
 const { optChatBotMemory } = await import("../bots/memory.ts");
 const { botChat } = await import("../../cli/bots.ts");
-const { HUI_SETTINGS_FILE, DEFAULT_SETTINGS } = await import("../hui-settings.ts");
-const { createStaffRoutes } = await import("./staff.ts");
+const { HUI_SETTINGS_FILE } = await import("../hui-settings.ts");
 const { GROUP_PROJECT_MISSING } = await import("../sessions/group-session-defaults.ts");
 const { BotDoc } = await import("../bots/durable.ts");
 const { OptChatDoc } = await import("../runtimes/durable-optchat.ts");
@@ -93,17 +91,13 @@ async function call(path: string, method = "GET", body?: unknown, guard = true):
 const botOf = (reply: { body: Record<string, unknown> }) => reply.body["bot"] as BotView;
 const EMPTY_MEMORY = { messages: 0, built: 0, pending: 0, viewBytes: 0, viewLines: 0, usage: { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 } };
 
-/** A chief request routed straight to its module, for the cases the running gateway's own service cannot make here. */
-const staffRequest = (body: unknown): RouteRequest => ({
-  method: "POST",
-  path: "/__hui/staff/chiefs",
-  query: new URLSearchParams(),
-  headers: {},
-  json: async () => body,
-  bytes: async () => Buffer.alloc(0),
-  stream: async function* () {},
-  signal: new AbortController().signal,
-});
+/** The Captain HUI seeded for one custom session group: creating the group creates its Captain. */
+async function groupCaptain(group: string): Promise<BotView> {
+  const bots = (await call("/__hui/bots")).body["bots"] as BotView[];
+  const bot = bots.find((each) => each.group === group);
+  assert.ok(bot, `no Captain for group ${group}`);
+  return bot!;
+}
 
 /** Resolves with a bot's memory status once `done` holds, as OptChat reports each change. */
 async function memoryWhere(sessionId: string, done: (status: BotMemoryStatus) => boolean): Promise<BotMemoryStatus> {
@@ -144,7 +138,7 @@ const says = (role: "user" | "assistant", text: string) => (entries: TranscriptE
 
 test("bots are created, read, edited, archived and restored through the guarded routes", { timeout: 120_000 }, async () => {
   assert.equal((await call("/__hui/bots", "GET", undefined, false)).status, 403, "the local-client guard applies");
-  assert.deepEqual(((await call("/__hui/bots")).body["bots"] as BotView[]).filter((bot) => bot.handle !== "chief-of-staff"), [], "only the seeded Chief of Staff");
+  assert.deepEqual(((await call("/__hui/bots")).body["bots"] as BotView[]).filter((bot) => bot.handle !== "captain"), [], "only the seeded Captain");
   for (const [body, pattern] of [
     [{ name: "Ada", nickname: "x" }, /Unknown bot field: nickname/u],
     [{ name: "Ada", model: "hui-e2e/missing" }, /Unknown model: hui-e2e\/missing/u],
@@ -157,7 +151,7 @@ test("bots are created, read, edited, archived and restored through the guarded 
     assert.equal(refused.status, 400, JSON.stringify(body));
     assert.match(String(refused.body["error"]), pattern);
   }
-  assert.deepEqual(((await call("/__hui/bots")).body["bots"] as BotView[]).filter((bot: BotView) => bot.handle !== "chief-of-staff"), [], "a refused create leaves nothing (the seeded Chief of Staff aside)");
+  assert.deepEqual(((await call("/__hui/bots")).body["bots"] as BotView[]).filter((bot: BotView) => bot.handle !== "captain"), [], "a refused create leaves nothing (the seeded Captain aside)");
 
   // These bots get a soul at creation, so no first-conversation turn runs beside the turns these tests start.
   const created = await call("/__hui/bots", "POST", { name: "Ada", title: "Researcher", soul: "# Who I am\nYou are Ada." });
@@ -173,7 +167,7 @@ test("bots are created, read, edited, archived and restored through the guarded 
   assert.equal(botOf(await call("/__hui/bots", "POST", { name: "Bob", avatar: { emoji: "🐻" }, soul: "You are Bob." })).handle, "bob");
   const listed = (await call("/__hui/bots")).body;
   expectSchema(BotsResponse, listed);
-  assert.deepEqual(listed.bots.filter((bot: BotView) => bot.handle !== "chief-of-staff").map((bot) => bot.handle), ["ada", "bob"]);
+  assert.deepEqual(listed.bots.filter((bot: BotView) => bot.handle !== "captain").map((bot) => bot.handle), ["ada", "bob"]);
   assert.equal(botOf(await call(`/__hui/bots/${ada.id}`)).handle, "ada");
   assert.equal(botOf(await call("/__hui/bots/bob")).avatar?.emoji, "🐻", "a handle addresses a bot too");
   assert.equal((await call("/__hui/bots/nobody")).status, 404);
@@ -240,8 +234,8 @@ test("bots are created, read, edited, archived and restored through the guarded 
   const archived = await call("/__hui/bots/bob", "DELETE");
   assert.equal(archived.status, 200);
   assert.equal(botOf(archived).archived, true);
-  assert.deepEqual(((await call("/__hui/bots")).body["bots"] as BotView[]).filter((bot: BotView) => bot.handle !== "chief-of-staff").map((bot) => bot.handle), ["ada"]);
-  assert.deepEqual(((await call("/__hui/bots?archived=1")).body["bots"] as BotView[]).filter((bot: BotView) => bot.handle !== "chief-of-staff").map((bot) => bot.handle), ["bob"]);
+  assert.deepEqual(((await call("/__hui/bots")).body["bots"] as BotView[]).filter((bot: BotView) => bot.handle !== "captain").map((bot) => bot.handle), ["ada"]);
+  assert.deepEqual(((await call("/__hui/bots?archived=1")).body["bots"] as BotView[]).filter((bot: BotView) => bot.handle !== "captain").map((bot) => bot.handle), ["bob"]);
   assert.equal((await call("/__hui/bots/bob/messages", "POST", { text: "hello?" })).status, 409);
   assert.equal(botOf(await call("/__hui/bots/bob/restore", "POST", {})).archived, undefined);
 });
@@ -875,71 +869,46 @@ test("explicit memories are guarded, revisioned and freshly included without cha
   await assert.rejects(stat(join(process.env["XDG_CONFIG_HOME"]!, "hui", "bots", bot.id)), { code: "ENOENT" });
 });
 
-test("a group gets one Chief of Staff with the pack's skills", async () => {
-  // A chief needs its group's project directory: that is where the sessions it starts run.
-  assert.equal((await call("/__hui/session-groups", "POST", { name: "Chief E2E", cwd: workspace })).status, 200);
-  const made = await call("/__hui/staff/chiefs", "POST", { group: "Chief E2E" });
-  assert.equal(made.status, 201, JSON.stringify(made.body));
-  const bot = botOf(made);
-  assert.equal(bot.group, "Chief E2E");
-  assert.equal(bot.cwd, join(process.env["XDG_CONFIG_HOME"]!, "hui", "bots", bot.id), "the chief's chat works in its own folder");
+test("creating a group creates its Captain, in its own folder, with the pack's skills", async () => {
+  // A Captain needs its group's project directory: that is where the sessions it starts run.
+  assert.equal((await call("/__hui/session-groups", "POST", { name: "Captain E2E", cwd: workspace })).status, 200);
+  const bot = await groupCaptain("Captain E2E");
+  assert.equal(bot.group, "Captain E2E");
+  assert.equal(bot.captain, true, "its record carries the Captain role");
+  assert.equal(bot.cwd, join(process.env["XDG_CONFIG_HOME"]!, "hui", "bots", bot.id), "the Captain's chat works in its own folder");
   assert.notEqual(bot.cwd, workspace, "the project directory is where its sessions run, not where it works");
-  assert.match(bot.name, /^Chief of Staff · Chief E2E$/u);
-  const again = await call("/__hui/staff/chiefs", "POST", { group: "Chief E2E" });
-  assert.equal(again.status, 200, JSON.stringify(again.body));
-  assert.equal(botOf(again).id, bot.id, "the group's menu cannot create a second chief");
+  assert.match(bot.name, /^Captain · Captain E2E$/u);
+  const all = (await call("/__hui/bots")).body["bots"] as BotView[];
+  assert.equal(all.filter((each) => each.group === "Captain E2E").length, 1, "a group has one Captain");
   const skill = await call(`/__hui/bots/${bot.id}/skills/verify`);
   assert.equal(skill.status, 200, JSON.stringify(skill.body));
   assert.match(String(skill.body["text"]), /Read the project first/u, "the pack's verify is installed in its home");
-  assert.equal((await call("/__hui/staff/chiefs", "POST", { group: " " })).status, 400);
 });
 
-test("a chief needs a configured group, and the group is its only input", async () => {
-  const unknown = await call("/__hui/staff/chiefs", "POST", { group: "No such group" });
-  assert.equal(unknown.status, 400, JSON.stringify(unknown.body));
-  assert.match(String(unknown.body["error"]), /No session group named No such group/u);
-  assert.deepEqual(((await call("/__hui/bots")).body["bots"] as BotView[]).filter((bot) => bot.group === "No such group"), [], "an unknown group creates no bot");
-
-  const directory = await call("/__hui/staff/chiefs", "POST", { group: "Chief E2E", cwd: workspace });
-  assert.equal(directory.status, 400, JSON.stringify(directory.body));
-  assert.match(String(directory.body["error"]), /Unknown chief field: cwd\./u);
+test("a group with no project directory gets no Captain", async () => {
+  // A Captain's sessions run in its group's project directory, so a group that names none gets no Captain: the group is
+  // created either way, and `hui doctor` reports a group still without one.
+  assert.equal((await call("/__hui/session-groups", "POST", { name: "No project captain E2E" })).status, 200);
+  assert.deepEqual(((await call("/__hui/bots")).body["bots"] as BotView[]).filter((bot) => bot.group === "No project captain E2E"), [], "no Captain was created");
 });
 
-test("a group with no project directory gets no chief either", async () => {
-  // The New group dialog refuses a chief without a working directory; the route refuses it by the same sentence, so a
-  // client that does not is answered the same way.
-  assert.equal((await call("/__hui/session-groups", "POST", { name: "No project chief E2E" })).status, 200);
-  const refused = await call("/__hui/staff/chiefs", "POST", { group: "No project chief E2E" });
-  assert.equal(refused.status, 400, JSON.stringify(refused.body));
-  assert.equal(refused.body["error"], GROUP_PROJECT_MISSING);
-  assert.deepEqual(((await call("/__hui/bots")).body["bots"] as BotView[]).filter((bot) => bot.group === "No project chief E2E"), [], "no chief was created");
-});
-
-test("a chief is created for a group with a project, on the machine its group runs on", async () => {
-  const created: Record<string, unknown>[] = [];
-  const routes = createStaffRoutes({
-    groups: async () => [{ label: "Remote project", worker: "w1", cwd: "/srv/project" }],
-    bots: async () => [],
-    getBot: async () => { throw new Error("the chief already exists"); },
-    createBot: async (body) => { created.push(body); return { id: "chief-remote" } as BotView; },
-    restoreBot: async () => { throw new Error("the chief is archived"); },
-    skills: () => ({ files: true, write: async () => {}, read: async () => [] }),
-    readSettings: async () => DEFAULT_SETTINGS,
-    writeSettings: async (settings) => settings,
-    recordChief: async () => {},
-  });
-  const made = await routes.handle(staffRequest({ group: "Remote project" }));
-  assert.equal(made?.status, 201);
-  assert.equal(created.length, 1);
-  assert.equal(created[0]!["worker"], "w1", "the chief runs where its group runs");
-  assert.equal("cwd" in created[0]!, false, "the service makes the chief's own folder");
-  assert.equal(created[0]!["group"], "Remote project");
+test("renaming a group moves its Captain to the new label and the next start seeds no second one", async () => {
+  assert.equal((await call("/__hui/session-groups", "POST", { name: "Rename E2E", cwd: workspace })).status, 200);
+  const captain = await groupCaptain("Rename E2E");
+  const renamed = await call(`/__hui/session-groups/${encodeURIComponent("Rename E2E")}`, "PATCH", { name: "Renamed E2E" });
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+  // The next gateway start finds the recorded Captain for the new label instead of seeding another.
+  const { staff } = await import("../services.ts");
+  await staff.ensure();
+  const bots = (await call("/__hui/bots")).body["bots"] as BotView[];
+  const following = bots.filter((each) => each.captain && (each.group === "Rename E2E" || each.group === "Renamed E2E"));
+  assert.deepEqual(following.map((each) => [each.id, each.group]), [[captain.id, "Renamed E2E"]], "one Captain, on the new label");
 });
 
 test("a session a chief starts opens with its brief tagged from the chief, never as the operator's own words", { timeout: 120_000 }, async () => {
   // The group names the project its sessions belong to: a chief works in its own folder, never in theirs.
   assert.equal((await call("/__hui/session-groups", "POST", { name: "Brief E2E", cwd: workspace })).status, 200);
-  const chief = botOf(await call("/__hui/staff/chiefs", "POST", { group: "Brief E2E" }));
+  const chief = await groupCaptain("Brief E2E");
   const brief = "This session owns PR #167221: address the three open review threads, then request review again.";
   const asked = await call(`/__hui/bots/${chief.id}/messages`, "POST", {
     text: toolCalls({ name: "create_session", input: { prompt: brief, title: "PR shepherding" } }),
@@ -960,7 +929,7 @@ test("a session a chief starts opens with its brief tagged from the chief, never
 test("a group that loses its project directory refuses a session rather than place it in its chief's folder", { timeout: 120_000 }, async () => {
   // The chief exists because its group named a directory; clearing it later leaves a chief whose sessions have no place.
   assert.equal((await call("/__hui/session-groups", "POST", { name: "No project E2E", cwd: workspace })).status, 200);
-  const chief = botOf(await call("/__hui/staff/chiefs", "POST", { group: "No project E2E" }));
+  const chief = await groupCaptain("No project E2E");
   const cleared = await call(`/__hui/session-groups/${encodeURIComponent("No project E2E")}`, "PATCH", { cwd: "" });
   assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
   const before = (await readRegistry()).length;
@@ -978,7 +947,7 @@ test("a group that loses its project directory refuses a session rather than pla
 
 test("a chief naming a group that does not exist is refused by name", { timeout: 120_000 }, async () => {
   assert.equal((await call("/__hui/session-groups", "POST", { name: "Named group E2E", cwd: workspace })).status, 200);
-  const chief = botOf(await call("/__hui/staff/chiefs", "POST", { group: "Named group E2E" }));
+  const chief = await groupCaptain("Named group E2E");
   const before = (await readRegistry()).length;
   const asked = await call(`/__hui/bots/${chief.id}/messages`, "POST", {
     text: toolCalls({ name: "create_session", input: { prompt: "Work somewhere.", title: "Ghost child", group: "Ghost group E2E" } }),
@@ -992,7 +961,7 @@ test("a chief naming a group that does not exist is refused by name", { timeout:
 
 test("a chief may open a session under a label no group carries yet when the call names its directory", { timeout: 120_000 }, async () => {
   assert.equal((await call("/__hui/session-groups", "POST", { name: "Label E2E", cwd: workspace })).status, 200);
-  const chief = botOf(await call("/__hui/staff/chiefs", "POST", { group: "Label E2E" }));
+  const chief = await groupCaptain("Label E2E");
   const asked = await call(`/__hui/bots/${chief.id}/messages`, "POST", {
     text: toolCalls({ name: "create_session", input: { prompt: "Work under a new label.", title: "Labelled child", group: "Fresh label E2E", cwd: workspace } }),
     wait: true,
@@ -1011,7 +980,7 @@ test("a group chief's chat carries its project's context file, and what it spawn
   await writeFile(join(project, "AGENTS.md"), "PROJECT_CONTEXT_MARKER\n");
   const group = "Chief context E2E";
   assert.equal((await call("/__hui/session-groups", "POST", { name: group, cwd: project })).status, 200);
-  const chief = botOf(await call("/__hui/staff/chiefs", "POST", { group }));
+  const chief = await groupCaptain(group);
   // The chief works in its own folder, with context of its own beside the project's. A folder's context files are read
   // once per loader, as in PI, so a file written after the chief's first read needs the reload any PI session would.
   await writeFile(join(dir, "config", "hui", "bots", chief.id, "AGENTS.md"), "CHIEF_FOLDER_MARKER\n");
@@ -1067,7 +1036,7 @@ test("a chief's session follows its group's New session defaults", { timeout: 12
     cwd: repo, workspaceMode: "worktree", baseRef: "main",
   });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
-  const chief = botOf(await call("/__hui/staff/chiefs", "POST", { group }));
+  const chief = await groupCaptain(group);
 
   // The chief's own directory, machine and "no worktree" cannot move the session off the group's defaults.
   const asked = await call(`/__hui/bots/${chief.id}/messages`, "POST", {
@@ -1124,7 +1093,7 @@ test("a lead starts on the model Settings selects, the route it names, or the sa
   await writeModels({ primary: "hui-e2e/fixture", thinking: "low" });
   const group = "Lead routing E2E";
   assert.equal((await call("/__hui/session-groups", "POST", { name: group, cwd: workspace })).status, 200);
-  const chief = botOf(await call("/__hui/staff/chiefs", "POST", { group }));
+  const chief = await groupCaptain(group);
   const chiefChat = () => readRegistry().then((records) => records.find((record) => record.id === chief.sessionId));
   assert.deepEqual([(await chiefChat())?.model, (await chiefChat())?.thinking], ["hui-e2e/fixture", "low"], "the chief's own chat");
 

@@ -57,7 +57,6 @@ import { attachmentRefusal } from "./lib/attachments.ts";
 import { isListFilterShortcut } from "./components/list-filter.ts";
 import { withLiveChats, withoutBotSessions, type BotView } from "./lib/bots/bots.ts";
 import { withSelectedFactorySession, withoutFactorySessions } from "./lib/factory/sessions.ts";
-import { createStaffChief } from "./api/staff.ts";
 import { isBotSettingsShortcut, type BotPanelView, type SidebarTab } from "./lib/bots/roster.ts";
 import { JiraDialogsController } from "./controllers/jira-dialogs-controller.ts";
 import { SuggestionController } from "./controllers/suggestion-controller.ts";
@@ -368,9 +367,6 @@ export class HuiApp extends HuiElement {
   @state() private groupDefaultAutonomousMode: AutonomousMode | "" = "";
   /** The group's own supervisor setting, and `""` while it inherits Settings → Tools. */
   @state() private groupDefaultSupervisorMode: GroupSupervisorMode | "" = "";
-  /** The checkbox on a new group, and on the New session defaults of a group without one: also create its Chief of
-   * Staff in the same step. */
-  @state() private groupCreateChief = false;
   @state() private groupCheckout: GitCheckoutInfo | undefined;
   @state() private groupCheckoutLoading = false;
   @state() private groupCheckoutError = "";
@@ -423,8 +419,6 @@ export class HuiApp extends HuiElement {
   /** The last model an embedded pane reported upwards: its provider and name, so a fresh snapshot stays quiet. */
   private announcedPaneModelKey = "";
   private groupActionReturnFocus: HTMLElement | undefined;
-  /** One group chief creation at a time; the route is idempotent, but two clicks need one request. */
-  private chiefPending = false;
 
   @state() private settingsOpen = false;
   @state() private settingsPage: SettingsPage = "appearance";
@@ -3744,10 +3738,6 @@ export class HuiApp extends HuiElement {
   };
 
   private openGroupAction = (action: GroupMenuAction, group?: SessionGroup) => {
-    if (action === "chief" && group) {
-      void this.createChiefForGroup(group);
-      return;
-    }
     const next: typeof this.groupAction = action === "new" ? { action } : group ? { action, group } : undefined;
     if (!next) return;
     this.groupMutationError = "";
@@ -3768,7 +3758,6 @@ export class HuiApp extends HuiElement {
       this.groupCheckoutError = "";
       // A checkout read from a dialog opened earlier must not land in this one.
       this.groupCheckoutRequest += 1;
-      this.groupCreateChief = false;
       this.groupDefaultConnectors = {};
       this.launcher.loadWorkers();
     }
@@ -3780,48 +3769,11 @@ export class HuiApp extends HuiElement {
       this.groupDefaultConnectors = { ...(next.group.connectors ?? {}) };
       this.groupDefaultAutonomousMode = next.group.autonomousMode ?? "";
       this.groupDefaultSupervisorMode = next.group.supervisorMode ?? "";
-      // Only a group without a chief offers to create one, so the checkbox starts cleared.
-      this.groupCreateChief = false;
       this.groupCheckoutDirectory = "";
       this.launcher.loadWorkers();
-      // Its roster says whether this group already has a chief to open.
+      // Its roster says whether this group already has a Captain to open.
       this.ensureBots();
       this.requestGroupCheckout(this.groupDefaultCwd, true);
-    }
-  };
-
-  /** The group's own chief: one bot in its own folder, on the group's machine, whose chat carries the project's
-   * context. The group's directory is where the sessions it starts run. Asking twice opens the one it already has. */
-  private createChiefForGroup = async (group: SessionGroup): Promise<void> => {
-    if (this.chiefPending) return;
-    this.chiefPending = true;
-    try {
-      const bot = await createStaffChief({ group: group.label });
-      this.bots.selectTab("bots");
-      this.ensureBots();
-      void this.bots.refresh();
-      this.openBot(bot.id);
-    } catch (error) {
-      this.sessions.notify(error instanceof Error ? error.message : "The chief could not be created.", true);
-    } finally {
-      this.chiefPending = false;
-    }
-  };
-
-  /** A group created with the checkbox already exists, so its chief's failure only reports; the group's menu can
-   * create it again. */
-  private createChiefForCreatedGroup = async (group: string): Promise<void> => {
-    if (this.chiefPending) return;
-    this.chiefPending = true;
-    try {
-      await createStaffChief({ group });
-      this.ensureBots();
-      void this.bots.refresh();
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : "The chief could not be created.";
-      this.sessions.notify(`Group “${group}” was created, but its Chief of Staff was not: ${reason} Create it from the group's ⋯ menu.`, true);
-    } finally {
-      this.chiefPending = false;
     }
   };
 
@@ -3889,12 +3841,6 @@ export class HuiApp extends HuiElement {
     const state = this.groupAction;
     const name = value("name");
     const directory = value("cwd");
-    // A group may get its Chief of Staff while its New session defaults are saved, not only as it is created.
-    const wantsChief = (state.action === "new" || state.action === "defaults") && this.groupCreateChief;
-    if (wantsChief && !directory) {
-      this.groupMutationError = "Choose a working directory first: a Chief of Staff starts this group's sessions there.";
-      return;
-    }
     this.groupMutationPending = true;
     this.groupMutationError = "";
     const git = this.groupCheckout?.available;
@@ -3927,7 +3873,12 @@ export class HuiApp extends HuiElement {
           if (refreshed) this.conversation.select(refreshed);
         }
         this.closeGroupAction();
-        if (wantsChief) void this.createChiefForCreatedGroup(state.action === "defaults" ? state.group.label : name);
+        // Creating a group seeds its Captain on the gateway, and renaming one moves that Captain to the new label, so
+        // the roster is read again for the group's face.
+        if (state.action === "new" || state.action === "defaults" || state.action === "rename") {
+          this.ensureBots();
+          void this.bots.refresh();
+        }
       })
       .catch((error: unknown) => {
         this.groupMutationError = error instanceof Error ? error.message : "Could not update that group.";
@@ -4005,12 +3956,12 @@ export class HuiApp extends HuiElement {
     `;
   }
 
-  /** The Chief of Staff a group already has: the bot whose own group it is. */
-  private groupChief = (label: string): BotView | undefined =>
-    this.bots.list.find((bot) => bot.group === label && !bot.archived);
+  /** The Captain a group already has: the bot whose own group it is, and whose record carries the role. */
+  private groupCaptain = (label: string): BotView | undefined =>
+    this.bots.list.find((bot) => bot.captain === true && bot.group === label && !bot.archived);
 
-  /** The group's chief chat, opened from the dialog that reports the group already has one. */
-  private openGroupChief = (botId: string) => {
+  /** The group's Captain chat, opened from the dialog that reports the group already has one. */
+  private openGroupCaptain = (botId: string) => {
     this.closeGroupAction();
     this.openBot(botId);
   };
@@ -4062,20 +4013,19 @@ export class HuiApp extends HuiElement {
   };
 
   /**
-   * The Chief of Staff field of New session defaults: the chief a group already has, with the button that opens its
-   * chat, or the same checkbox New group offers, whose submit creates it beside the saved defaults.
+   * The Captain field of New session defaults: the Captain the group already has, with the button that opens its chat.
+   * HUI seeds one Captain for every group that names a working directory, so there is no checkbox here: the gateway
+   * creates it with the group or at its next start, and `hui doctor` reports a group still without one.
    */
-  private renderGroupChiefFields(label: string) {
-    const chief = this.groupChief(label);
-    return html`<div class="input-dialog__field group-action-dialog__chief">
-      <span class="group-action-dialog__chief-title">Chief of Staff</span>
-      ${chief ? html`
-        <p class="group-action-dialog__chief-active">Chief of Staff active: ${chief.name} · ${chief.status}</p>
-        <button type="button" class="btn" ?disabled=${this.groupMutationPending} @click=${() => this.openGroupChief(chief.id)}>Open Chief</button>
+  private renderGroupCaptainFields(label: string) {
+    const captain = this.groupCaptain(label);
+    return html`<div class="input-dialog__field group-action-dialog__captain">
+      <span class="group-action-dialog__captain-title">Captain</span>
+      ${captain ? html`
+        <p class="group-action-dialog__captain-active">Captain active: ${captain.name} · ${captain.status}</p>
+        <button type="button" class="btn" ?disabled=${this.groupMutationPending} @click=${() => this.openGroupCaptain(captain.id)}>Open Captain</button>
       ` : html`
-        <label class="group-action-dialog__chief-choice"><input type="checkbox" aria-describedby="group-action-chief-description" .checked=${this.groupCreateChief} ?disabled=${this.groupMutationPending}
-          @change=${(event: Event) => { this.groupCreateChief = (event.currentTarget as HTMLInputElement).checked; }} /><span>Create a Chief of Staff</span></label>
-        <span class="exec-approval-sub" id="group-action-chief-description">A chief plans and starts this group's work from its own chat, using this directory for the sessions it creates.</span>
+        <span class="exec-approval-sub" id="group-action-captain-description">This group has no Captain yet. HUI creates one for every group that names a working directory, and the next gateway start creates a missing one.</span>
       `}
     </div>`;
   }
@@ -4101,16 +4051,11 @@ export class HuiApp extends HuiElement {
         ${state.action === "defaults" ? html`
           <div class="exec-approval-sub">Choose where sessions created from this group start.</div>
           ${this.renderGroupTargetFields()}
-          ${this.renderGroupChiefFields(state.group.label)}
+          ${this.renderGroupCaptainFields(state.group.label)}
           ${this.renderGroupConnectorFields()}
         ` : state.action === "new" ? html`
           <label class="field input-dialog__field"><span>Group name</span><input class="settings-input" name="name" type="text" required maxlength="200" /></label>
           ${this.renderGroupTargetFields()}
-          <div class="input-dialog__field group-action-dialog__chief">
-            <label class="group-action-dialog__chief-choice"><input type="checkbox" aria-describedby="group-action-chief-description" .checked=${this.groupCreateChief} ?disabled=${this.groupMutationPending}
-              @change=${(event: Event) => { this.groupCreateChief = (event.currentTarget as HTMLInputElement).checked; }} /><span>Create a Chief of Staff</span></label>
-            <span class="exec-approval-sub" id="group-action-chief-description">A chief plans and starts this group's work from its own chat, using this directory for the sessions it creates.</span>
-          </div>
         ` : action === "delete" ? html`
           <div class="exec-approval-sub">The group is removed. Its sessions move back to OTHER.</div>
         ` : html`

@@ -196,7 +196,7 @@ export class SubagentService {
    * waiting in a loop would spin). */
   #steeredWaits = new Map<string, string>();
   /**
-   * The group a chat's bot belongs to, by its bot id: a chief works in its own folder, so the child it starts belongs to
+   * The group a chat's bot belongs to, by its bot id: a Captain works in its own folder, so the child it starts belongs to
    * the project and machine the group states (`group-session-defaults.ts`). `services.ts` answers from its registries;
    * a host without them leaves this, and every child stays in its caller's folder.
    */
@@ -381,7 +381,7 @@ export class SubagentService {
     const picked = route ? await this.#resolveRoute(route) : undefined;
     const chat = (await this.registryReader()).find((record) => record.id === callerId);
     if (!chat) throw new AgentToolInputError(`Unknown caller session: ${callerId}`);
-    // A chief's chat works in its own folder; the child belongs to the project its group states, on the group's machine.
+    // A Captain's chat works in its own folder; the child belongs to the project its group states, on the group's machine.
     // Without one (a lead, or a chat of no bot) the caller's own checkout and machine stand, as they always did.
     const group = chat.bot ? await this.botGroup(chat.bot) : undefined;
     const cwd = projectDirectory(group, undefined, chat.cwd);

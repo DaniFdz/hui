@@ -1066,22 +1066,24 @@ export const scenes: Scene[] = [
     viewport: [1280, 720],
     ready: "Apple Pay at checkout",
     async setup({ api }) {
-      // A fresh HUI seeds its own ungrouped Chief of Staff on first boot, and the storefront group's chief below replaces
-      // it on this roster: archive the seeded one (an archive, never a permanent delete, so the demo world stays
-      // recoverable), so the roster is the four bots the clip is about. A refusal is reported in the server's own words
-      // and the roster is left as it is.
+      // A fresh HUI seeds its own ungrouped home Captain on first boot, and the Storefront group's Captain with the group:
+      // archive the home one (an archive, never a permanent delete, so the demo world stays recoverable) so the roster is
+      // the bots the clip is about. A refusal is reported in the server's own words and the roster is left as it is.
       try {
         const { bots } = await api("GET", "/__hui/bots");
-        const seeded = (bots as { id: string; title?: string; group?: string }[]).find((entry) => entry.title === "Chief of Staff" && !entry.group);
+        const seeded = (bots as { id: string; title?: string; group?: string }[]).find((entry) => entry.title === "Captain" && !entry.group);
         if (seeded) await api("DELETE", `/__hui/bots/${seeded.id}`);
       } catch (error) {
-        process.stderr.write(`The seeded Chief of Staff stayed on the roster: ${error instanceof Error ? error.message : String(error)}\n`);
+        process.stderr.write(`The seeded home Captain stayed on the roster: ${error instanceof Error ? error.message : String(error)}\n`);
       }
       const { bot } = await api("POST", "/__hui/bots", { name: "Scout", title: "Release captain", avatar: { shape: "blob", color: "#5b8cff" }, soul: soul("Scout, the team's release captain.") });
       await api("POST", "/__hui/bots", { name: "Pixel", title: "Design reviewer", avatar: { shape: "heart", color: "#ff7a6b", ears: "cat" }, soul: soul("Pixel, who reviews UI changes.") });
       await api("POST", "/__hui/bots", { name: "Owl", title: "On-call SRE", avatar: { emoji: "🦉" }, soul: soul("Owl, the on-call SRE who watches the pager overnight.") });
-      // The sessions below are started by the storefront group's chief, made before the clip so its arrival is not the beat.
-      const { bot: chief } = await api("POST", "/__hui/staff/chiefs", { group: "Storefront" });
+      // The sessions below are started by the Storefront group's Captain, which the gateway seeded with the group before
+      // the clip, so its arrival is not the beat.
+      const { bots: roster } = await api("GET", "/__hui/bots");
+      const chief = (roster as { id: string; name: string; handle: string; group?: string }[]).find((entry) => entry.group === "Storefront");
+      if (!chief) throw new Error("The Storefront group has no Captain");
       storefrontChief = { id: chief.id, name: chief.name, handle: chief.handle };
       await api("POST", `/__hui/bots/${bot.id}/messages`, { text: "Heads-up: refunds roll out to 10% of stores on Monday, and Priya owns the rollback.", wait: true });
     },
@@ -1136,7 +1138,7 @@ export const scenes: Scene[] = [
       await d.click({ css: ".chat-run-status__session", nth: 0 });
       await d.waitFor({ css: "[data-testid='chat-pane-creator']" }, 30_000);
       await d.click({ label: "Agents" });
-      await d.waitFor({ css: "[data-testid='session-group-chief']" }, 15_000);
+      await d.waitFor({ css: "[data-testid='session-group-captain']" }, 15_000);
       await d.caption("Started by a bot, with its brief");
       await d.zoom({ css: "[data-testid='chat-pane-creator']" }, 1.9);
       await d.pause(3_000);

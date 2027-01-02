@@ -143,7 +143,7 @@ test("inspects live agent and bot trees, turn traces and context maps across Wor
 });
 
 test("a bot panel's Work Tree draws live work and folds finished sessions behind Show N finished", { tags: ["WORK-088"] }, async ({ screen, hui }) => {
-  const chief = await hui.createChief();
+  const chief = await hui.createCaptain();
   const liveTitle = "Work tree live";
   const doneTitle = "Work tree done";
   const listed = async () => (await hui.api<{ groups: { sessions: { id: string; title: string; status: string }[] }[] }>("GET", "/__hui/sessions"))

@@ -2,7 +2,7 @@
  * The gateway's own store of shared status: `coordination.json` beside the rest of HUI's state.
  *
  * A browser tab forgets and a session's process dies, so what the operator must decide lives here: one `DurableAsk`
- * per question, stall, failure or report, and one row per session describing what it is doing and what a chief
+ * per question, stall, failure or report, and one row per session describing what it is doing and what a Captain
  * knows about it. Answers are committed before they are delivered (a write-before-deliver outbox): a session that
  * cannot be reached leaves the ask `answered` with a `deliveryError` instead of losing the operator's decision.
  * One writer at a time (`update`), written through a temporary file and renamed, so a crash mid-write cannot leave a
@@ -135,7 +135,7 @@ export class CoordinationStore {
     return structuredClone(state);
   }
 
-  /** One ask, raised by a chief or mirrored from a live question. An ask already here, by id or by
+  /** One ask, raised by a Captain or mirrored from a live question. An ask already here, by id or by
    * `(sessionId, kind, fingerprint)`, is answered with that one instead of a second card — except that an `expired`
    * one reopens: the plan re-submitted with the same digest, the escalation raised again after `resume` and the
    * question a reconnected runtime republishes all come back as the same card, `open` with a fresh `createdAt` and no
@@ -241,7 +241,7 @@ export class CoordinationStore {
     });
   }
 
-  /** One session's row in its group, as a chief or the gateway states it. Absent fields keep the stored ones. */
+  /** One session's row in its group, as a Captain or the gateway states it. Absent fields keep the stored ones. */
   async upsertSessionRow(label: string, row: CoordinationSessionRow): Promise<CoordinationSessionRow> {
     return this.#update((state) => {
       const group = this.#group(state, label);
@@ -252,7 +252,7 @@ export class CoordinationStore {
   }
 
   /** One field set of a session's row, merged into what is stored. `base` is the row the caller would write from
-   * scratch, used when no chief ever stated one; a patch never has to restate what it does not change. */
+   * scratch, used when no Captain ever stated one; a patch never has to restate what it does not change. */
   async patchSessionRow(
     label: string,
     base: CoordinationSessionRow,

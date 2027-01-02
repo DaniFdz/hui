@@ -89,7 +89,7 @@ test("the report lists sessions still on PI, changes nothing, and --fix waits fo
   await setup();
   const registry = await readFile(registryFile, "utf8");
   const report = await runDoctor({ installation });
-  assert.deepEqual(report.checks.map((check) => check.id), ["pi-sessions", "triggers", "bots", "chiefs", "optchat", "staff", "datadog", "kanban", "appearance", "fallback-model", "autonomy-mode", "coordination", "connectors", "factory", "extensions", "desktop-app"]);
+  assert.deepEqual(report.checks.map((check) => check.id), ["pi-sessions", "triggers", "bots", "captains", "optchat", "staff", "datadog", "kanban", "appearance", "fallback-model", "autonomy-mode", "coordination", "connectors", "factory", "extensions", "desktop-app"]);
   assert.equal(report.checks.find((check) => check.id === "desktop-app")?.summary, "no HUI desktop app is installed");
   assert.equal(report.ok, false);
   assert.equal(piCheck(report).status, "issue");
@@ -168,7 +168,7 @@ test("--fix refuses a store another gateway owns and changes nothing", async (t)
   assert.equal(existsSync(join(config, "backups")) ? (await readdir(join(config, "backups"))).length : 0, 0, "no backup without a change");
 });
 
-test("a chief that still works in its project folder is reported and --fix moves it into its own folder", async (t) => {
+test("a Captain that still works in its project folder is reported and --fix moves it into its own folder", async (t) => {
   await setup();
   const botsFile = join(config, "bots.json");
   const botsDir = join(config, "bots");
@@ -180,27 +180,27 @@ test("a chief that still works in its project folder is reported and --fix moves
   const own = join(botsDir, "payments");
   await mkdir(project, { recursive: true });
   await mkdir(own, { recursive: true });
-  // A chief's chat as the old route made it: its conversation in the group's project directory.
+  // A Captain's chat that works in its group's project directory, as an old group chief's did.
   const host = inspector();
   const chat = await startDurable({ cwd: project, huiSessionId: "payments-chat" }, host);
   const reference = chat.sessionFile!;
   chat.dispose();
   await host.close();
-  await writeRegistry([record("payments-chat", "Chief of Staff · Payments", { tool: "durable", piSessionFile: reference, cwd: project })]);
+  await writeRegistry([record("payments-chat", "Captain · Payments", { tool: "durable", piSessionFile: reference, cwd: project })]);
   await writeFile(botsFile, JSON.stringify({ version: 1, bots: [{
-    id: "payments", handle: "payments", name: "Chief of Staff · Payments", title: "Chief of Staff", group: "Payments",
+    id: "payments", handle: "payments", name: "Captain · Payments", title: "Captain", captain: true, group: "Payments",
     cwd: project, sessionId: "payments-chat", createdAt: TIME, updatedAt: TIME,
   }] }));
 
   const report = await runDoctor({ installation });
-  const chiefs = report.checks.find((check) => check.id === "chiefs")!;
-  assert.equal(chiefs.status, "issue");
-  assert.deepEqual(chiefs.items.map(({ id, status }) => [id, status]), [["payments", "issue"]]);
-  const detail = chiefs.items[0]!.detail ?? "";
+  const captains = report.checks.find((check) => check.id === "captains")!;
+  assert.equal(captains.status, "issue");
+  assert.deepEqual(captains.items.map(({ id, status }) => [id, status]), [["payments", "issue"]]);
+  const detail = captains.items[0]!.detail ?? "";
   assert.ok(detail.includes(project) && detail.includes(own), detail);
 
   const fixed = await runDoctor({ installation, fix: true });
-  const result = fixed.checks.find((check) => check.id === "chiefs")!;
+  const result = fixed.checks.find((check) => check.id === "captains")!;
   assert.deepEqual(result.items.map(({ id, status }) => [id, status]), [["payments", "fixed"]]);
   assert.equal(result.status, "fixed");
   assert.equal((await readRegistry()).find((session) => session.id === "payments-chat")!.cwd, own);
@@ -214,10 +214,10 @@ test("a state with every session on Durable is healthy", async () => {
   assert.deepEqual(report, { ok: true, checks: [
     { id: "pi-sessions", title: "PI sessions", status: "ok", summary: "every session runs on Pi Durable", items: [], notes: [] },
     { id: "triggers", title: "Triggers", status: "ok", summary: "nothing left of GitHub, Sessions, Webhook or Slack triggers", items: [], notes: [] },
-    { id: "bots", title: "Bot files", status: "ok", summary: "No bot keeps a memory section in SOUL.md, is a chief by title alone, or needs hui bot split", items: [], notes: ["A bot's split needs judgement: hui bot split <bot> sends it the three files, what belongs in each, and asks it to sort its own."] },
-    { id: "chiefs", title: "Chief of Staff folders", status: "ok", summary: "No Chief of Staff bot exists", items: [], notes: [] },
+    { id: "bots", title: "Bot files", status: "ok", summary: "No bot keeps a memory section in SOUL.md or needs hui bot split", items: [], notes: ["A bot's split needs judgement: hui bot split <bot> sends it the three files, what belongs in each, and asks it to sort its own."] },
+    { id: "captains", title: "Captains", status: "ok", summary: "No Captain bot exists", items: [], notes: [] },
     { id: "optchat", title: "OptChat documents", status: "ok", summary: "every OptChat document is the current one", items: [], notes: [] },
-    { id: "staff", title: "Staff pack", status: "ok", summary: "No staff pack installed yet", items: [], notes: ["Start the gateway once: it seeds the Chief of Staff and installs the pack's skills."] },
+    { id: "staff", title: "Staff pack", status: "ok", summary: "No staff pack installed yet", items: [], notes: ["Start the gateway once: it seeds the home Captain and each group's Captain, and installs the pack's skills."] },
     { id: "datadog", title: "Datadog", status: "ok", summary: "no Datadog org is configured", items: [], notes: [] },
     { id: "kanban", title: "Kanban", status: "ok", summary: "nothing left of the backlog or session stages", items: [], notes: [] },
     { id: "appearance", title: "Appearance", status: "ok", summary: "no appearance is stored on the gateway", items: [], notes: [] },
@@ -229,5 +229,5 @@ test("a state with every session on Durable is healthy", async () => {
     { id: "extensions", title: "Gateway extensions", status: "ok", summary: "Every enabled extension can load", items: [], notes: [] },
     { id: "desktop-app", title: "HUI desktop app", status: "ok", summary: "no HUI desktop app is installed", items: [], notes: [] },
   ] });
-  assert.equal(formatDoctorReport(report), "✓ PI sessions: every session runs on Pi Durable\n✓ Triggers: nothing left of GitHub, Sessions, Webhook or Slack triggers\n✓ Bot files: No bot keeps a memory section in SOUL.md, is a chief by title alone, or needs hui bot split\n  A bot's split needs judgement: hui bot split <bot> sends it the three files, what belongs in each, and asks it to sort its own.\n✓ Chief of Staff folders: No Chief of Staff bot exists\n✓ OptChat documents: every OptChat document is the current one\n✓ Staff pack: No staff pack installed yet\n  Start the gateway once: it seeds the Chief of Staff and installs the pack's skills.\n✓ Datadog: no Datadog org is configured\n✓ Kanban: nothing left of the backlog or session stages\n✓ Appearance: no appearance is stored on the gateway\n✓ Fallback model: the fallback model is the primary\n✓ Autonomy modes and removed plans: every stored Autonomy mode is current and no plan is left on the board\n✓ Status board and supervisor: no dead ask, no legacy Heartbeat routine and no watch on a session that is gone\n✓ MCP connectors: no connector needs the Atlassian update\n✓ Software Factory state: no unreadable ledger, no lane missing its checkout and no card for a closed or missing lane\n✓ Gateway extensions: Every enabled extension can load\n✓ HUI desktop app: no HUI desktop app is installed");
+  assert.equal(formatDoctorReport(report), "✓ PI sessions: every session runs on Pi Durable\n✓ Triggers: nothing left of GitHub, Sessions, Webhook or Slack triggers\n✓ Bot files: No bot keeps a memory section in SOUL.md or needs hui bot split\n  A bot's split needs judgement: hui bot split <bot> sends it the three files, what belongs in each, and asks it to sort its own.\n✓ Captains: No Captain bot exists\n✓ OptChat documents: every OptChat document is the current one\n✓ Staff pack: No staff pack installed yet\n  Start the gateway once: it seeds the home Captain and each group's Captain, and installs the pack's skills.\n✓ Datadog: no Datadog org is configured\n✓ Kanban: nothing left of the backlog or session stages\n✓ Appearance: no appearance is stored on the gateway\n✓ Fallback model: the fallback model is the primary\n✓ Autonomy modes and removed plans: every stored Autonomy mode is current and no plan is left on the board\n✓ Status board and supervisor: no dead ask, no legacy Heartbeat routine and no watch on a session that is gone\n✓ MCP connectors: no connector needs the Atlassian update\n✓ Software Factory state: no unreadable ledger, no lane missing its checkout and no card for a closed or missing lane\n✓ Gateway extensions: Every enabled extension can load\n✓ HUI desktop app: no HUI desktop app is installed");
 });

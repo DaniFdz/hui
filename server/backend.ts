@@ -239,20 +239,22 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   void secretFiles.sweep();
   await workers.list().catch(() => undefined);
   if (durableHost().isStopped) return;
-  // The staff pack's skills and SOUL.md in the Chief of Staff and in every group chief: seeded once, then kept current
-  // except for what the operator edited. Installed before the Durable store resumes its runs, so a chief that resumes
-  // cannot be editing a skill or a soul while the pack writes it.
+  // The Captain pack's skills and SOUL.md in the home Captain and in every group's Captain: seeded once, then kept
+  // current except for what the operator edited, with the Chief of Staff bots it replaced archived once. Installed
+  // before the Durable store resumes its runs, so a Captain that resumes cannot be editing a skill or a soul while the
+  // pack writes it.
   await staff.ensure().then((outcome) => {
-    if (!outcome.seeded && !outcome.bots.length && !outcome.routesAdded.length) return;
+    if (!outcome.seeded && !outcome.bots.length && !outcome.routesAdded.length && !outcome.archived.length && !outcome.archiveFailed.length) return;
     const written = outcome.bots.reduce((total, bot) => total + bot.written.length, 0);
     const kept = outcome.bots.reduce((total, bot) => total + bot.kept.length, 0);
     const soulsWritten = outcome.bots.filter((bot) => bot.soul === "written").length;
     const soulsKept = outcome.bots.filter((bot) => bot.soul === "kept" || bot.soul === "unrecorded").length;
     recordDiagnosticEvent({
-      area: "session", level: "info", action: "staff_pack_installed",
+      area: "session", level: outcome.archiveFailed.length ? "warning" : "info", action: "staff_pack_installed",
       summary: outcome.seeded
-        ? `Seeded the Chief of Staff bot; ${written} skills installed and ${outcome.routesAdded.length} routes added`
-        : `Staff pack checked; ${written} skills written, ${kept} kept${soulsWritten ? `, ${soulsWritten} SOUL.md updated` : ""}${soulsKept ? `, ${soulsKept} SOUL.md kept` : ""}, ${outcome.routesAdded.length} routes added`,
+        ? `Seeded the staff pack's Captains (${written} skills installed), archived ${outcome.archived.length} Chief of Staff bots and added ${outcome.routesAdded.length} routes`
+        : `Staff pack checked; ${written} skills written, ${kept} kept${soulsWritten ? `, ${soulsWritten} SOUL.md updated` : ""}${soulsKept ? `, ${soulsKept} SOUL.md kept` : ""}, ${outcome.archived.length} Chief of Staff bots archived, ${outcome.routesAdded.length} routes added`,
+      ...(outcome.archiveFailed.length ? { detail: `Chief of Staff bots that could not be archived: ${outcome.archiveFailed.join(", ")}` } : {}),
     });
   }, (error: unknown) => recordDiagnosticEvent({
     area: "session", level: "warning", action: "staff_pack_failed",

@@ -1,7 +1,7 @@
 /** The model chip's reasoning controls offer Off or Autonomous, keep the choice with the session, wait for a run to
  * settle, start New Session on Settings' own default, draw that mode as a switch on New Session's form itself where the
  * model chip leaves it out, say in one sentence what the pressed mode does in the composer's own group, reach a worker,
- * and a session a Chief of Staff starts runs Autonomous under it (CHAT-088). */
+ * and a session a Captain starts runs Autonomous under it (CHAT-088). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
@@ -35,7 +35,7 @@ const chiefIdle = (hui: Hui, chief: { sessionId: string }) => expect.poll(async 
   .groups.flatMap((group) => group.sessions).find((session) => session.id === chief.sessionId)?.status, { timeout: 30_000 }).toBe("idle");
 
 test("Autonomous is chosen in the model chip's reasoning controls, stays with the session, and reports in its own chat", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const chief = (await hui.api<Bots>("GET", "/__hui/bots")).bots.find((bot) => bot.name === "Chief of Staff")!;
+  const chief = (await hui.api<Bots>("GET", "/__hui/bots")).bots.find((bot) => bot.name === "Captain")!;
   const { id } = await hui.createSession({ title: "Autonomy plan" });
   await hui.open(`/sessions/${id}`);
   const picker = screen.getByTestId("model-picker-trigger");
@@ -56,7 +56,7 @@ test("Autonomous is chosen in the model chip's reasoning controls, stays with th
   await expect(screen.getByLabel("Widget: Plan: the thinking picker")).toBeVisible();
   await expect(screen.getByTestId("transcript")).toContainText("Carrying this out now; nothing waits for an approval.");
 
-  // The operator supervises this session, so its prompt asks for the form that explains the change and bundles chief-mode,
+  // The operator supervises this session, so its prompt asks for the form that explains the change and bundles captain-mode,
   // and the plan tool is gone: nothing submits a plan to wait on.
   const tools = await hui.api<{ prompt: string }>("GET", `/__hui/sessions/${id}/tools`);
   expect(tools.prompt).toContain("Autonomous mode is on for this session.");
@@ -64,9 +64,9 @@ test("Autonomous is chosen in the model chip's reasoning controls, stays with th
   expect(tools.prompt).toContain("before/after card with `show_widget`, following the `visualize` skill");
   expect(tools.prompt).toContain("`mermaid` diagram");
   expect(tools.prompt).toContain("a short text plan is the right plan");
-  expect(tools.prompt).toContain("chief-mode");
+  expect(tools.prompt).toContain("captain-mode");
   expect(tools.prompt).not.toContain("submit_plan");
-  expect(tools.prompt).not.toContain("A chief reads text and cannot see a widget");
+  expect(tools.prompt).not.toContain("A Captain reads text and cannot see a widget");
 
   // The operator's next message reaches the session as any other turn does.
   await screen.getByLabel("Message").fill("Go ahead");
@@ -164,10 +164,10 @@ test("Autonomous reaches a session on a worker, and stays with it", { tags: ["CH
   await expect(screen.getByTestId("model-picker-trigger")).toHaveAccessibleName(/, autonomous$/u, { timeout: 60_000 });
 });
 
-test("a session a Chief of Staff starts runs Autonomous in the shared status store without pushing heartbeats into the chief chat", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("a session a Captain starts runs Autonomous in the shared status store without pushing heartbeats into the chief chat", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
   // A chief of its own group, which names this test's workspace as the directory its sessions run in, so the fixtures
   // delete it and its chat with the rest of the test.
-  const chief = await hui.createChief();
+  const chief = await hui.createCaptain();
   const find = async () => (await hui.api<Listed>("GET", "/__hui/sessions")).groups.flatMap((group) => group.sessions)
     .find((session) => session.title === "Autonomous lead");
   try {
@@ -185,7 +185,7 @@ test("a session a Chief of Staff starts runs Autonomous in the shared status sto
     expect(tools.prompt).toContain("## Autonomous mode");
     expect(tools.prompt).toContain("Autonomous mode is on for this session.");
     expect(tools.prompt).toContain("## PR lead");
-    expect(tools.prompt).toContain("A chief reads text and cannot see a widget");
+    expect(tools.prompt).toContain("A Captain reads text and cannot see a widget");
     expect(tools.prompt).toContain("`mermaid` diagram or a table stays readable to them");
     expect(tools.prompt).not.toContain("before/after card with `show_widget`");
 

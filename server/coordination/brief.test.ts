@@ -1,4 +1,4 @@
-/** The `## Coordination` prompt section: what a chief and an Autonomous session are told about their group on each
+/** The `## Coordination` prompt section: what a Captain and an Autonomous session are told about their group on each
  * request, and the bound that keeps it small however long the group has been running. */
 import assert from "node:assert/strict";
 import { test } from "vitest";
@@ -52,17 +52,17 @@ const snapshot = (overrides: Partial<CoordinationSnapshot> = {}): CoordinationSn
   ...overrides,
 });
 
-test("a chief reads its group, the cards waiting on the operator and the revision in flight", () => {
-  const section = coordinationBriefSection(snapshot(), { group: "hui", sessionId: "chief", isChief: true })!;
+test("a Captain reads its group, the cards waiting on the operator and the revision in flight", () => {
+  const section = coordinationBriefSection(snapshot(), { group: "hui", sessionId: "chief", isCaptain: true })!;
   assert.match(section, /^## Coordination\n/u);
-  assert.match(section, /You are this group's chief\. `read_coordination` reads this again, `answer_ask` answers a card/u);
+  assert.match(section, /You are this group's Captain\. `read_coordination` reads this again, `answer_ask` answers a card/u);
   assert.match(section, /Group «hui», requirement revision r2: 1 executing\./u);
-  assert.match(section, /- executing: Parser rewrite · you drive it · 1 file reserved · Δ1 revision pending/u, "the chief is told whose move the row is");
+  assert.match(section, /- executing: Parser rewrite · you drive it · 1 file reserved · Δ1 revision pending/u, "the Captain is told whose move the row is");
   assert.match(section, /Needs you \(1\): decision "The parser rewrite"\./u);
   assert.match(section, /Revision r2 \(chief\): Keep the old flag name/u);
 });
 
-test("a chief sees a supervised row and an operator-driven one, and a paused supervisor says so", () => {
+test("a Captain sees a supervised row and an operator-driven one, and a paused supervisor says so", () => {
   const rows = snapshot({
     groups: [{
       group: "hui",
@@ -76,14 +76,14 @@ test("a chief sees a supervised row and an operator-driven one, and a paused sup
       openAsks: 0,
     }],
   });
-  const section = coordinationBriefSection(rows, { group: "hui", sessionId: "chief", isChief: true })!;
+  const section = coordinationBriefSection(rows, { group: "hui", sessionId: "chief", isCaptain: true })!;
   assert.match(section, /- executing: Handed off · supervisor/u);
-  assert.match(section, /- executing: Kept by the operator · you drive it/u, "a handed-off session is visible to the chief");
+  assert.match(section, /- executing: Kept by the operator · you drive it/u, "a handed-off session is visible to the Captain");
   assert.match(section, /- executing: Escalated · supervisor · paused/u);
 });
 
 test("a session's own line does not tell it who drives it", () => {
-  const section = coordinationBriefSection(snapshot(), { group: "hui", sessionId: "s1", isChief: false })!;
+  const section = coordinationBriefSection(snapshot(), { group: "hui", sessionId: "s1", isCaptain: false })!;
   assert.match(section, /Your session: executing: Parser rewrite/u);
   assert.doesNotMatch(section, /you drive it|supervisor/u);
 });
@@ -105,7 +105,7 @@ test("a session reads itself, what it builds on and the revision it owes an ackn
     }],
     asks: [],
   });
-  const section = coordinationBriefSection(withDependency, { group: "hui", sessionId: "s1", isChief: false })!;
+  const section = coordinationBriefSection(withDependency, { group: "hui", sessionId: "s1", isCaptain: false })!;
   assert.match(section, /This is your group's shared status/u);
   assert.match(section, /Your session: executing: Parser rewrite/u);
   assert.match(section, /You build on ready: Tokenizer first/u);
@@ -114,10 +114,10 @@ test("a session reads itself, what it builds on and the revision it owes an ackn
 });
 
 test("a card this session raised is named, and a group with nothing to say carries no section", () => {
-  const waiting = coordinationBriefSection(snapshot(), { group: "hui", sessionId: "s1", isChief: false })!;
+  const waiting = coordinationBriefSection(snapshot(), { group: "hui", sessionId: "s1", isCaptain: false })!;
   assert.match(waiting, /Waiting on you: decision "The parser rewrite" \(open\)\./u);
-  assert.equal(coordinationBriefSection(snapshot(), { group: "another", sessionId: "s1", isChief: false }), undefined);
-  assert.equal(coordinationBriefSection(snapshot(), { group: "hui", sessionId: "s9", isChief: false }), undefined);
+  assert.equal(coordinationBriefSection(snapshot(), { group: "another", sessionId: "s1", isCaptain: false }), undefined);
+  assert.equal(coordinationBriefSection(snapshot(), { group: "hui", sessionId: "s9", isCaptain: false }), undefined);
 });
 
 test("a long group's section keeps its heading and stays inside its bound", () => {
@@ -133,7 +133,7 @@ test("a long group's section keeps its heading and stays inside its bound", () =
     }],
     asks: [],
   });
-  const section = coordinationBriefSection(many, { group: "hui", sessionId: "chief", isChief: true })!;
+  const section = coordinationBriefSection(many, { group: "hui", sessionId: "chief", isCaptain: true })!;
   assert.ok(section.length <= COORDINATION_BRIEF_LIMIT, `the section is ${section.length} characters`);
   assert.match(section, /^## Coordination\n/u);
   // Whole lines go: what survives still names the group and its revision.

@@ -5,7 +5,7 @@ description: "Use inside a session the operator started, or when they ask for on
 
 # Lead
 
-You own one task from brief to evidence. You are the session for it, not a child the chief
+You own one task from brief to evidence. You are the session for it, not a child the Captain
 spawns by default. It is done when the pull request is merged and, where the change applies,
 deployed and validated in production. Tell the operator it is ready to archive then; never
 archive it yourself. Whoever handed you the task is not watching your workers: they see your
@@ -39,7 +39,7 @@ report the parent did not need.
 - **Your machine, not another.** Children run where this session runs. To use another
   machine, create a session with `create_session`; a child cannot select one.
 - **One checkout per pull request.** A writer spawned without `worktree: true` shares the caller's checkout: a
-  group chief's children land in the project's checkout, and a bot with no group places them in its own folder.
+  group Captain's children land in the project's checkout, and a bot with no group places them in its own folder.
   The branch and the pull request stay yours and a fix round sees the change before it. One writer at a time, one
   task each. `worktree: true` is for a unit on a branch nothing else touches.
 - **The brief names the evidence.** Goal, unit, writable and forbidden paths, forbidden

@@ -38,7 +38,7 @@ test("Hide takes a bot off the roster, Show hidden lists it with a Hidden tag, U
     await menu.tap();
     await screen.getByText("Hide", { exact: true, visible: true }).tap();
     await expect(screen.getByText("Napper is hidden. Show hidden lists it again.")).toBeVisible();
-    // The bots HUI ships (its bot maker and the seeded Chief of Staff) are bots too: hide them before the roster can say
+    // The bots HUI ships (its bot maker and the seeded home Captain) are bots too: hide them before the roster can say
     // every bot is hidden, and count them in the toggle.
     for (const other of others) await hui.api("PATCH", `/__hui/bots/${other.id}`, { hidden: true });
     await expect(screen.getByText("Every bot is hidden.")).toBeVisible();

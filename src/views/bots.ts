@@ -149,7 +149,7 @@ function rosterMenuId(id: string): string {
 }
 
 function botRowName(name: string) {
-  // Keep a chief's group suffix visible when the name is too long for the row: the head shrinks and ellipsises, the
+  // Keep a Captain's group suffix visible when the name is too long for the row: the head shrinks and ellipsises, the
   // suffix after the last separator never does.
   const separator = name.lastIndexOf(" · ");
   if (separator < 0) {

@@ -6,7 +6,7 @@
  * without those flags (`e2e.config.ts` passes `--fast-fixture` and nothing else). A world therefore never replaces or
  * reconfigures that launcher: it is another gateway on another port, which a test opens like the app. `plain` seeds
  * nothing: it is a gateway a test may empty or reshape, as a fresh install's, without touching the one the suite shares
- * — the state a deleted Chief of Staff cannot be handed back from.
+ * — the state a deleted home Captain cannot be handed back from.
  *
  * What each world is comes from `e2e/visual-verification.mjs`; this module only starts it, reads the receipt it prints
  * on stdout, answers with the handful of gateway calls a board or GitHub test needs, and stops it again

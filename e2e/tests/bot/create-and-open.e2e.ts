@@ -35,7 +35,7 @@ test("New bot creates a bot at once and opens its chat on its centered note and 
   await expect(transcript.getByText(NAME_QUESTION)).toBeVisible();
   await expect.poll(async () => (await note.boundingBox())!.y < (await transcript.getByText(NAME_QUESTION).boundingBox())!.y).toBe(true);
   await expect.poll(async () => (await note.boundingBox())!.y < (await transcript.getByText(NAME_QUESTION).boundingBox())!.y).toBe(true);
-  // The roster grows by one: Zeta, the bot HUI ships, and the seeded Chief of Staff are the rest.
+  // The roster grows by one: Zeta, the bot HUI ships, and the seeded home Captain are the rest.
   await expect.poll(async () => (await hui.api<{ bots: { name: string }[] }>("GET", "/__hui/bots")).bots.length).toBe(before + 1);
   const made = screen.getByLabel(/^New Bot,/u);
   await expect(made).toBeVisible();
@@ -52,7 +52,7 @@ test("New bot creates a bot at once and opens its chat on its centered note and 
 
 test("opening a bot's chat shows its name, status and panel, an empty chat invites you, and opening it marks the bot read", { tags: ["BOT-010"] }, async ({ screen, hui }) => {
   const bot = (await hui.api<{ bot: { id: string; sessionId: string } }>("POST", "/__hui/bots", { name: "Solo", title: "Fixture helper", soul: "# Who I am\nA terse fixture bot.\n" })).bot;
-  // HUI ships a bot of its own, and a fresh gateway has also seeded the Chief of Staff, so this test puts every other bot
+  // HUI ships a bot of its own, and a fresh gateway has also seeded the home Captain, so this test puts every other bot
   // away for the faces it counts, and back afterwards: the gateway outlives the test, the bots HUI made included.
   const others = (await hui.api<{ bots: { id: string; hidden?: boolean }[] }>("GET", "/__hui/bots")).bots.filter((other) => other.id !== bot.id);
   try {

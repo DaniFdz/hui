@@ -6,8 +6,8 @@ const call = (name: string, input: unknown) => `E2E_CALL:${Buffer.from(JSON.stri
 
 type ListedSession = { id: string; title: string; group: string; cwd: string; parentId?: string; status: string };
 
-test("a Chief of Staff creates an ordinary session in a group, not a child", { tags: ["BOT-073"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const chief = await hui.createChief();
+test("a Captain creates an ordinary session in a group, not a child", { tags: ["BOT-073"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const chief = await hui.createCaptain();
   const source = { id: chief.sessionId };
   const repo = await hui.repository();
   try {
@@ -52,8 +52,8 @@ test("a Chief of Staff creates an ordinary session in a group, not a child", { t
   }
 });
 
-test("a group with a chief draws that chief's face in its header, and no row carries a bot mark", { tags: ["BOT-073"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const chief = await hui.createChief();
+test("a group with a Captain draws that Captain's face in its header, and no row carries a bot mark", { tags: ["BOT-073"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const chief = await hui.createCaptain();
   const anchor = await hui.createSession({ title: "Group anchor", group: chief.group });
   try {
     await hui.open("/");
@@ -80,11 +80,11 @@ test("a normal agent cannot create an ordinary session", { tags: ["BOT-073"], pl
     .groups.flatMap((entry) => entry.sessions).find((session) => session.id === normal.id)?.status, { timeout: 30_000 }).toBe("idle");
   const sessions = (await hui.api<{ groups: Array<{ sessions: ListedSession[] }> }>("GET", "/__hui/sessions")).groups.flatMap((entry) => entry.sessions);
   expect(sessions.filter((session) => session.title === "Should not exist")).toHaveLength(0);
-  await expect.poll(async () => (await hui.stored("Only a Chief of Staff bot can create an ordinary session")).length, { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect.poll(async () => (await hui.stored("Only a Captain bot can create an ordinary session")).length, { timeout: 30_000 }).toBeGreaterThan(0);
 });
 
-test("a chief's session follows its group's New session defaults", { tags: ["BOT-073"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const chief = await hui.createChief();
+test("a Captain's session follows its group's New session defaults", { tags: ["BOT-073"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const chief = await hui.createCaptain();
   const repo = await hui.repository();
   const group = "Agent group defaults";
   await hui.createSession({ title: "Defaults anchor", group });

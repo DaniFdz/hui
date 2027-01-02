@@ -584,9 +584,9 @@ test("active search reveals matches without changing the collapsed preference", 
   assert.equal(isSessionGroupCollapsed(collapsed, "Frontend", "   "), true);
 });
 
-test("group menus expose OpenClaw's four actions and a chief for the project", () => {
+test("group menus expose OpenClaw's four actions and no way to create a Captain by hand", () => {
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
-  for (const label of ["New session defaults", "Rename group", "New group", "Create Chief of Staff", "Delete group"]) {
+  for (const label of ["New session defaults", "Rename group", "New group", "Delete group"]) {
     assert.match(source, new RegExp(label));
   }
   assert.match(source, /aria-label=\$\{`Group options for \$\{group\.label\}`\}/);
@@ -1276,8 +1276,8 @@ function clickHandler(value: unknown, marker: string): ((event: MouseEvent) => v
   return at >= 0 ? values[at] as (event: MouseEvent) => void : undefined;
 }
 
-const CHIEF = { id: "bot-ada", handle: "ada", name: "Ada", group: "Work", avatar: { emoji: "🦊" }, status: "idle" } as unknown as BotView;
-const STARTED_BY_CHIEF = session("made", "Started by a chief", "Work", { createdBy: { id: "bot-ada", handle: "ada", name: "Ada" } });
+const CAPTAIN = { id: "bot-ada", handle: "ada", name: "Ada", group: "Work", captain: true, avatar: { emoji: "🦊" }, status: "idle" } as unknown as BotView;
+const STARTED_BY_CAPTAIN = session("made", "Started by a Captain", "Work", { createdBy: { id: "bot-ada", handle: "ada", name: "Ada" } });
 
 test("a session row draws its actions menu only once it opens, so a long list stays light", () => {
   const elements = (text: string) => text.match(/<[a-z][\w-]*/gu)?.length ?? 0;
@@ -1288,37 +1288,37 @@ test("a session row draws its actions menu only once it opens, so a long list st
   assert.equal(sidebar(100, `open-${crypto.randomUUID()}`).split('value="pin"').length - 1, 1, "the open row's menu has its items");
 });
 
-test("a group with a chief draws that chief in its header as the one link to its chat", () => {
+test("a group with a Captain draws that Captain in its header as the one link to its chat", () => {
   const opened: string[] = [];
-  const view = sidebarView([STARTED_BY_CHIEF], [CHIEF], (botId: string) => opened.push(botId));
+  const view = sidebarView([STARTED_BY_CAPTAIN], [CAPTAIN], (botId: string) => opened.push(botId));
   const rendered = markup(view);
   // The header owns it: after the group label and before the new-session control, so it reads as part of the group.
   const label = rendered.indexOf("sidebar-recent-sessions__label-text");
-  const chief = rendered.indexOf('class="session-group__chief"');
+  const captain = rendered.indexOf('class="session-group__captain"');
   const plus = rendered.indexOf("New session in WORK");
-  assert.ok(label >= 0 && chief > label, "the chief sits after the group label");
-  assert.ok(plus > chief, "and before the new-session and menu controls");
+  assert.ok(label >= 0 && captain > label, "the Captain sits after the group label");
+  assert.ok(plus > captain, "and before the new-session and menu controls");
   const control = rendered.match(/<a\s+href=\/bots\/bot-ada\b[\s\S]*?<\/a>/u)?.[0] ?? "";
-  assert.match(control, /data-testid="session-group-chief"/u);
+  assert.match(control, /data-testid="session-group-captain"/u);
   assert.match(control, /aria-label=Open Ada's chat/u, "the face's link is named for the chat it opens");
-  assert.match(control, /bot-avatar--emoji/u, "the header draws the chief's own face");
-  assert.match(control, /\ud83e\udd8a/u, "the face is the chief's own mark");
+  assert.match(control, /bot-avatar--emoji/u, "the header draws the Captain's own face");
+  assert.match(control, /\ud83e\udd8a/u, "the face is the Captain's own mark");
   assert.match(control, /aria-hidden="true"/u, "the face stays decorative: the link carries the name");
   // One control per group replaces the mark every bot-started row used to draw.
   assert.doesNotMatch(rendered, /session-row-creator/u, "no row carries a bot mark any more");
-  assert.equal(rendered.split('class="session-group__chief"').length - 1, 1, "one chief link per group");
+  assert.equal(rendered.split('class="session-group__captain"').length - 1, 1, "one Captain link per group");
 
   // It matches the ＋ and ⋯ beside it, and grows where the pointer is a finger.
   const styles = readFileSync(new URL("../styles/openclaw-shell.css", import.meta.url), "utf8");
-  assert.match(styles, /\.session-group__chief \{[^}]*?width: 24px;[^}]*?height: 24px;/u, "the target fills the header's own line");
-  assert.match(styles, /\.session-group__chief \.bot-avatar--face hui-bot-face \{ --bot-face-size: 18px; \}/u, "a face draws at 18px");
-  assert.match(styles, /\.session-group__chief \.bot-avatar--emoji \{ width: 18px; height: 18px; margin: 0; font-size: 11px; \}/u, "an emoji tile reads at that same 18px");
-  assert.match(styles, /@media \(hover: none\), \(pointer: coarse\) \{\s*\.app-shell \.session-group__chief \{ width: 32px; height: 32px; \}/u, "and 32px on a phone");
+  assert.match(styles, /\.session-group__captain \{[^}]*?width: 24px;[^}]*?height: 24px;/u, "the target fills the header's own line");
+  assert.match(styles, /\.session-group__captain \.bot-avatar--face hui-bot-face \{ --bot-face-size: 18px; \}/u, "a face draws at 18px");
+  assert.match(styles, /\.session-group__captain \.bot-avatar--emoji \{ width: 18px; height: 18px; margin: 0; font-size: 11px; \}/u, "an emoji tile reads at that same 18px");
+  assert.match(styles, /@media \(hover: none\), \(pointer: coarse\) \{\s*\.app-shell \.session-group__captain \{ width: 32px; height: 32px; \}/u, "and 32px on a phone");
   assert.match(styles, /\.sidebar-session-group-actions svg:not\(\.bot-face\)/u, "the header's 14px icon size never squashes the face drawn beside it");
   assert.doesNotMatch(styles, /session-row-creator/u, "the row's old mark is gone from the stylesheet too");
 
-  // One click on the face opens the chief's chat and never a session.
-  const click = clickHandler(view, 'class="session-group__chief"');
+  // One click on the face opens the Captain's chat and never a session.
+  const click = clickHandler(view, 'class="session-group__captain"');
   assert.equal(typeof click, "function", "the face binds its own click handler");
   vi.stubGlobal("HTMLElement", class {});
   let prevented = false;
@@ -1328,33 +1328,36 @@ test("a group with a chief draws that chief in its header as the one link to its
     vi.unstubAllGlobals();
   }
   assert.equal(prevented, true, "the face does not let the browser leave the app");
-  assert.deepEqual(opened, ["bot-ada"], "the click opens the chief's chat");
+  assert.deepEqual(opened, ["bot-ada"], "the click opens the Captain's chat");
 });
 
-test("a group without a chief draws no chief and no bot face", () => {
-  // The roster's bot belongs to another group, so this one has none.
-  const other = { ...CHIEF, group: "Elsewhere" } as unknown as BotView;
-  const rendered = markup(sidebarView([STARTED_BY_CHIEF], [other], () => undefined));
-  assert.doesNotMatch(rendered, /session-group-chief|session-row-creator|bot-avatar/u);
+test("a group without a Captain draws no face, and neither does a bot the operator only filed under one", () => {
+  // The roster's Captain belongs to another group, so this one has none.
+  const other = { ...CAPTAIN, group: "Elsewhere" } as unknown as BotView;
+  const rendered = markup(sidebarView([STARTED_BY_CAPTAIN], [other], () => undefined));
+  assert.doesNotMatch(rendered, /session-group-captain|session-row-creator|bot-avatar/u);
   assert.match(rendered, /href=\/sessions\/made\b/u, "the row still opens the session itself");
+  // A bot filed under the group without the Captain role is not the group's Captain.
+  const helper = { ...CAPTAIN, captain: undefined } as unknown as BotView;
+  assert.doesNotMatch(markup(sidebarView([STARTED_BY_CAPTAIN], [helper], () => undefined)), /session-group-captain|bot-avatar/u);
 });
 
-test("without a bot opener the header draws no chief", () => {
-  const rendered = markup(sidebarView([STARTED_BY_CHIEF], [CHIEF]));
-  assert.doesNotMatch(rendered, /session-group-chief|bot-avatar/u);
+test("without a bot opener the header draws no Captain", () => {
+  const rendered = markup(sidebarView([STARTED_BY_CAPTAIN], [CAPTAIN]));
+  assert.doesNotMatch(rendered, /session-group-captain|bot-avatar/u);
 });
 
-test("an archived chief leaves its group without one", () => {
-  const archived = { ...CHIEF, group: "Work", archived: true } as unknown as BotView;
-  const rendered = markup(sidebarView([STARTED_BY_CHIEF], [archived], () => undefined));
-  assert.doesNotMatch(rendered, /session-group-chief|bot-avatar/u);
+test("an archived Captain leaves its group without one", () => {
+  const archived = { ...CAPTAIN, group: "Work", archived: true } as unknown as BotView;
+  const rendered = markup(sidebarView([STARTED_BY_CAPTAIN], [archived], () => undefined));
+  assert.doesNotMatch(rendered, /session-group-captain|bot-avatar/u);
 });
 
 test("the roster is indexed once per render, never searched per group", () => {
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
-  assert.equal(source.split("chiefsByGroup(").length - 1, 2, "one definition, one call: the render that owns the list builds it");
-  assert.match(source, /function groupSection\(group: SidebarSessionGroup, props: ShellProps, chiefs: ReadonlyMap<string, BotView>, filtering: boolean\)/u, "the index is threaded down to the groups");
-  assert.match(source, /const chiefs = chiefsByGroup\(props\.bots\.roster\.bots\);/u, "built from the roster the shell already holds");
+  assert.equal(source.split("captainsByGroup(").length - 1, 2, "one definition, one call: the render that owns the list builds it");
+  assert.match(source, /function groupSection\(group: SidebarSessionGroup, props: ShellProps, captains: ReadonlyMap<string, BotView>, filtering: boolean\)/u, "the index is threaded down to the groups");
+  assert.match(source, /const captains = captainsByGroup\(props\.bots\.roster\.bots\);/u, "built from the roster the shell already holds");
   assert.doesNotMatch(source, /roster\.bots\.find|\.roster\.bots\s*\.filter/u, "a group never searches the roster");
   assert.doesNotMatch(source, /botsById/u, "no row receives the roster at all");
 });

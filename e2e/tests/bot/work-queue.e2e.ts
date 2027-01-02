@@ -20,7 +20,7 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 type ListedSession = { id: string; title: string; status: string };
 
 test("a bot's panel queues the sessions it started and its roster row counts and lists them", { tags: ["BOT-080", "BOT-081"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const chief = await hui.createChief();
+  const chief = await hui.createCaptain();
   const ask = join(hui.workspace, "ask-work.json");
   await writeFile(ask, JSON.stringify(question));
   const listed = async () => (await hui.api<{ groups: Array<{ sessions: ListedSession[] }> }>("GET", "/__hui/sessions"))

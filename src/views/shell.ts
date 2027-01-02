@@ -117,7 +117,7 @@ export function unbindDrawerMedia(drawer: HTMLElement) {
 }
 
 export type NavId = "home" | "surface" | "bot" | "bots";
-export type GroupMenuAction = "defaults" | "rename" | "new" | "delete" | "chief";
+export type GroupMenuAction = "defaults" | "rename" | "new" | "delete";
 export type SessionCopyAction = "link" | "markdown" | "id" | "jira";
 export type SessionOpenAction = "tab" | "window" | "editor" | "jira";
 export type GroupDropTarget = { group: string; position: "before" | "after" };
@@ -404,11 +404,11 @@ function renderJiraBadge(session: SessionView) {
 
 const menusShown = new Set<string>();
 
-/** Each group's Chief of Staff by its group label, built once per shell render: the group header asks for the one bot
- * that runs its sessions without searching the roster, and a group with none draws no chief at all. */
-function chiefsByGroup(bots: readonly BotView[]): ReadonlyMap<string, BotView> {
+/** Each group's Captain by its group label, built once per shell render: the group header asks for the one bot that runs
+ * its sessions without searching the roster, and a group with none draws no face at all. */
+function captainsByGroup(bots: readonly BotView[]): ReadonlyMap<string, BotView> {
   const index = new Map<string, BotView>();
-  for (const bot of bots) if (bot.group && !bot.archived) index.set(bot.group, bot);
+  for (const bot of bots) if (bot.group && bot.captain === true && !bot.archived) index.set(bot.group, bot);
   return index;
 }
 
@@ -603,7 +603,7 @@ function sessionTreeItems(rows: readonly SidebarSessionTreeRow[], props: ShellPr
   </ui-tree-item>`;
 }
 
-function groupSection(group: SidebarSessionGroup, props: ShellProps, chiefs: ReadonlyMap<string, BotView>, filtering: boolean): TemplateResult {
+function groupSection(group: SidebarSessionGroup, props: ShellProps, captains: ReadonlyMap<string, BotView>, filtering: boolean): TemplateResult {
   const fold = filtering ? undefined : { selectedId: props.selectedSessionId, toggled: props.toggledSessionTrees };
   // Each root and its visible descendants form one tree, nested the way the library reads it: a row's visible children
   // sit in its own group and a folded branch renders none, so `sessionTreeRows` alone decides what shows. Once
@@ -660,9 +660,9 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, chiefs: Rea
     return event.clientY < rect.top + rect.height / 2 ? "before" : "after";
   };
   const groupDrop = acceptsGroup && props.groupDropTarget?.group === group.label ? props.groupDropTarget.position : undefined;
-  // The group's Chief of Staff, when the roster holds one and the shell can open its chat: one link per group rather than
-  // a mark on every row a bot started.
-  const chief = chiefs.get(group.label);
+  // The group's Captain, when the roster holds one and the shell can open its chat: one link per group rather than a mark
+  // on every row a bot started.
+  const captain = captains.get(group.label);
   return html`
     <section
       class="session-group sidebar-recent-sessions__group ${dropActive ? "sidebar-recent-sessions__group--session-drop" : ""} ${groupDrop ? `sidebar-recent-sessions__group--section-drop-${groupDrop}` : ""} ${props.draggingGroup === group.label ? "sidebar-recent-sessions__group--dragging" : ""}"
@@ -744,19 +744,19 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, chiefs: Rea
           <span class="session-group__label sidebar-recent-sessions__label-text">${sessionGroupLabel(group.label)}</span>
         </button>
         <span class="sidebar-session-group-actions">
-          ${chief && props.onOpenBot ? html`<a
-            href=${navigationPath({ kind: "bot", id: chief.id })}
-            class="session-group__chief"
+          ${captain && props.onOpenBot ? html`<a
+            href=${navigationPath({ kind: "bot", id: captain.id })}
+            class="session-group__captain"
             draggable="false"
-            data-testid="session-group-chief"
-            aria-label=${`Open ${chief.name}'s chat`}
+            data-testid="session-group-captain"
+            aria-label=${`Open ${captain.name}'s chat`}
             @click=${(event: MouseEvent) => {
               if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
               closeContainingDrawer(event, false, true);
-              props.onOpenBot?.(chief.id);
+              props.onOpenBot?.(captain.id);
             }}
-          >${renderBotAvatar(chief, "sm")}</a>` : nothing}
+          >${renderBotAvatar(captain, "sm")}</a>` : nothing}
           <button type="button" aria-label=${`New session in ${sessionGroupLabel(group.label)}`} @click=${(event: Event) => {
             closeContainingDrawer(event);
             openNewSession(props, group.kind === "project" ? { label: "ungrouped", cwd: group.cwd, sessions: [] } : group);
@@ -776,7 +776,7 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, chiefs: Rea
                   (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[slot="trigger"]')?.focus();
                   return;
                 }
-                if (action !== "defaults" && action !== "rename" && action !== "new" && action !== "delete" && action !== "chief") return;
+                if (action !== "defaults" && action !== "rename" && action !== "new" && action !== "delete") return;
                 (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[slot="trigger"]')?.focus();
                 props.onCloseGroupMenu();
                 props.onGroupAction(action, group);
@@ -787,7 +787,6 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, chiefs: Rea
                 ["defaults", "New session defaults", icons.settings],
                 ["rename", "Rename group", icons.edit],
                 ["new", "New group", icons.folder],
-                ["chief", "Create Chief of Staff", icons.zap],
               ] as const).map(([action, label, icon]) => html`
                 <hui-menu-item value=${action} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icon}</span><span class="session-menu__text">${label}</span></hui-menu-item>
               `)}
@@ -1056,7 +1055,7 @@ function renderSidebarSearch(label: string, value: string, onInput: (value: stri
 }
 
 function renderAgentsSidebar(props: ShellProps, visibleGroups: readonly SidebarSessionGroup[], filtering: boolean) {
-  const chiefs = chiefsByGroup(props.bots.roster.bots);
+  const captains = captainsByGroup(props.bots.roster.bots);
   return html`<div class="sidebar-shell__content">
     <div class="sidebar-shell__body" id="sidebar-panel">
       <div class="sidebar-sessions">
@@ -1080,7 +1079,7 @@ function renderAgentsSidebar(props: ShellProps, visibleGroups: readonly SidebarS
                   <p class="sidebar-list__note" role="status">${filtering ? "No matching sessions." : "No sessions yet."}</p>
                   ${filtering ? nothing : renderImportNote(props)}
                 </div>`
-              : html`${visibleGroups.map((group) => groupSection(group, props, chiefs, filtering))}`}
+              : html`${visibleGroups.map((group) => groupSection(group, props, captains, filtering))}`}
         </div>
       </div>
     </div>

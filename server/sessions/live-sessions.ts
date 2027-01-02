@@ -1762,7 +1762,7 @@ export class LiveSessions {
   }
 
   /** Applies the mode live, persists it on the record and broadcasts it; every viewer then reads the mode it was
-   * switched to. Flipping it on hands the session to its Chief (`server/services.ts`). */
+   * switched to. Flipping it on hands the session to its Captain (`server/services.ts`). */
   async setAutonomousMode(id: string, mode: AutonomousMode): Promise<{ autonomous: boolean; mode: AutonomousMode }> {
     const live = this.#ready(id);
     if (live.record.bot || live.record.subagent) throw new Error("A bot's chat or a subagent has no Autonomous mode.");
